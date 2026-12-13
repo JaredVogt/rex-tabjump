@@ -45,7 +45,7 @@ export type State = {
   sessionFilter: string; // a sessionId, or "" for all sessions
   statusFilter: string; // a status word, or "" for every status
   group: Group;
-  selected: number; // index into the visible tabs
+  selected: number; // index in groupedTabs, before a temporary two-letter search
   message: string; // one-line notice such as "No match", or ""
   renaming: Renaming | null; // the name being typed for a tab, if one is
   history: History;
@@ -126,7 +126,7 @@ export type View = {
   filterName: string; // the filtered session's name, or ""
   shown: number; // visible tabs
   total: number; // all tabs
-  sessions: number; // all sessions
+  sessions: number; // matching sessions during a two-letter search, otherwise all sessions
   help: string; // one-line key help for the current mode
   message: string;
 };
@@ -151,7 +151,7 @@ type Line =
   | { kind: "option"; group: Group; text: string; searched: boolean }
   | { kind: "bubble"; status: string; count: number; text: string; searched: boolean }
   | { kind: "session"; sessionId: string; text: string; searched: boolean }
-  | { kind: "status"; status: string; count: number; text: string; searched: boolean }
+  | { kind: "status"; status: string; text: string; searched: boolean }
   | { kind: "tab"; tab: Tab; index: number; text: string; searched: boolean };
 
 type Match = {
@@ -168,8 +168,8 @@ function inSession(state: State): Tab[] {
   return state.tabs.filter((tab) => tab.sessionId === state.sessionFilter);
 }
 
-// The tabs in the list, in the order they are drawn.
-function visibleTabs(state: State): Tab[] {
+// Persistent filters and ordering. Keep these indices stable during a search.
+function groupedTabs(state: State): Tab[] {
   let tabs = inSession(state);
   if (state.statusFilter !== "") tabs = tabs.filter((tab) => statusOf(tab) === state.statusFilter);
   if (state.group === "session") return tabs;
@@ -192,7 +192,7 @@ function lines(state: State): Line[] {
     out.push({ kind: "bubble", status, count: counts.get(status) ?? 0, text: status, searched: true });
   }
 
-  const tabs = visibleTabs(state);
+  const tabs = groupedTabs(state);
   let last: string | null = null;
   tabs.forEach((tab, index) => {
     const key = state.group === "session" ? tab.sessionId : statusOf(tab);
@@ -208,8 +208,7 @@ function lines(state: State): Line[] {
         });
       } else {
         // Its bubble is the thing to pick, so the heading isn't searched.
-        const count = tabs.filter((t) => statusOf(t) === key).length;
-        out.push({ kind: "status", status: key, count, text: key, searched: false });
+        out.push({ kind: "status", status: key, text: key, searched: false });
       }
     }
     out.push({ kind: "tab", tab, index, text: tab.title, searched: true });
@@ -226,9 +225,9 @@ function targetOf(line: Line): string {
 
 // Runs a change to the grouping, keeping the selection on the same tab.
 function keepSelected(state: State, change: () => void): void {
-  const tab = visibleTabs(state)[state.selected];
+  const tab = groupedTabs(state)[state.selected];
   change();
-  state.selected = Math.max(0, tab === undefined ? 0 : visibleTabs(state).indexOf(tab));
+  state.selected = Math.max(0, tab === undefined ? 0 : groupedTabs(state).indexOf(tab));
 }
 
 /**
@@ -237,6 +236,7 @@ function keepSelected(state: State, change: () => void): void {
  */
 export function addTabs(state: State, tabs: Tab[]): void {
   keepSelected(state, () => state.tabs.push(...tabs));
+  if (state.message === "No match" && results(state).matches.size) state.message = "";
 }
 
 /** Groups the list by session or by status. */
@@ -302,7 +302,28 @@ function findMatches(state: State, all: Line[]): Match[] {
   // start of another. Anything past the last pair goes unlabelled.
   const labelled = found.slice(0, keys * keys);
   labelled.forEach((match, n) => (match.hint = HINT_KEYS[Math.floor(n / keys)] + HINT_KEYS[n % keys]));
-  return labelled;
+  return found;
+}
+
+// Assign hints before narrowing the list, so a displayed hint always
+// addresses the same line as the key handler, even for two-key hints.
+function results(state: State) {
+  const all = lines(state);
+  const filtering = Array.from(state.typed).length === 2;
+  const matches = new Map<number, Match[]>();
+  for (const match of findMatches(state, all)) {
+    if (!match.hint.startsWith(state.hintTyped)) continue;
+    const hits = matches.get(match.line) ?? [];
+    hits.push({ ...match, hint: match.hint.slice(state.hintTyped.length) });
+    matches.set(match.line, hits);
+  }
+  const tabs = all.filter(
+    (line, i): line is Extract<Line, { kind: "tab" }> => line.kind === "tab" && (!filtering || matches.has(i)),
+  );
+  // If the selection drops out of the results, highlight the first match.
+  // Clearing the search without moving returns to the original selection.
+  const selected = Math.max(0, tabs.findIndex((line) => line.index === state.selected));
+  return { all, filtering, matches, tabs, selected };
 }
 
 // ---- Keys ----------------------------------------------------------------
@@ -336,14 +357,14 @@ export function renamed(tab: Tab, title: string): void {
 }
 
 function move(state: State, delta: number): void {
-  const n = visibleTabs(state).length;
-  if (n === 0) return;
-  const from = Math.min(Math.max(0, state.selected), n - 1);
-  state.selected = (from + delta + n) % n;
+  const { tabs, selected } = results(state);
+  if (tabs.length === 0) return;
+  state.selected = tabs[(selected + delta + tabs.length) % tabs.length].index;
 }
 
 function jumpSelected(state: State): Action {
-  const tab = visibleTabs(state)[state.selected];
+  const { tabs, selected } = results(state);
+  const tab = tabs[selected]?.tab;
   if (tab === undefined) return null;
   state.typed = "";
   state.hintTyped = "";
@@ -376,7 +397,6 @@ function search(state: State, key: string): Action {
   const all = lines(state);
   const matches = findMatches(state, all);
   if (matches.length === 0) {
-    state.typed = "";
     state.message = "No match";
     return null;
   }
@@ -387,8 +407,10 @@ function search(state: State, key: string): Action {
 // Starts a rename of the selected tab. A name you gave it is there to edit;
 // one the tab came up with itself is not.
 function startRename(state: State): void {
-  const tab = visibleTabs(state)[state.selected];
-  if (tab === undefined) return;
+  const { tabs, selected } = results(state);
+  if (!tabs[selected]) return;
+  const { tab, index } = tabs[selected];
+  state.selected = index;
   state.typed = "";
   state.hintTyped = "";
   state.renaming = { tab, text: tab.renamed ? tab.title : "" };
@@ -516,29 +538,39 @@ function segmentsOf(text: string, matches: Match[]): Segment[] {
 
 /** What to draw for `state`. Pure; does not mutate. */
 export function view(state: State): View {
-  const all = lines(state);
-  // After the first key of a two-key hint, only the hints it could still
-  // become stay up, showing the key that's left.
-  const matches = findMatches(state, all)
-    .filter((match) => match.hint.startsWith(state.hintTyped))
-    .map((match) => ({ ...match, hint: match.hint.slice(state.hintTyped.length) }));
-  const shown = visibleTabs(state).length;
-  const selected = Math.min(Math.max(0, state.selected), Math.max(0, shown - 1));
+  const { all, filtering, matches, tabs, selected } = results(state);
+  const sessions = new Set(tabs.map(({ tab }) => tab.sessionId));
+  const counts = new Map<string, number>();
+  for (const { tab } of tabs) {
+    const status = statusOf(tab);
+    counts.set(status, (counts.get(status) ?? 0) + 1);
+  }
 
   const options: Option[] = [];
   const bubbles: Bubble[] = [];
   const rows: Row[] = [];
+  let shown = 0;
   all.forEach((line, lineIndex) => {
-    const segments = segmentsOf(
-      line.text,
-      matches.filter((match) => match.line === lineIndex),
-    );
+    const hits = matches.get(lineIndex);
+    if (filtering && !hits) {
+      if (line.kind === "tab") return;
+      if (line.kind === "session" && !sessions.has(line.sessionId)) return;
+      if (line.kind === "status" && !counts.has(line.status)) return;
+    }
+    const segments = segmentsOf(line.text, hits ?? []);
     if (line.kind === "option") options.push({ group: line.group, on: state.group === line.group, segments });
     else if (line.kind === "bubble") {
       bubbles.push({ status: line.status, count: line.count, on: state.statusFilter === line.status, segments });
-    } else if (line.kind === "session") rows.push({ kind: "session", sessionId: line.sessionId, segments });
-    else if (line.kind === "status") rows.push({ kind: "status", status: line.status, count: line.count, segments });
-    else rows.push({ kind: "tab", tab: line.tab, index: line.index, selected: line.index === selected, segments });
+    } else if (line.kind === "session") {
+      // A heading can itself be a hint even if none of its tab titles match.
+      sessions.add(line.sessionId);
+      rows.push({ kind: "session", sessionId: line.sessionId, segments });
+    } else if (line.kind === "status") {
+      rows.push({ kind: "status", status: line.status, count: counts.get(line.status) ?? 0, segments });
+    } else {
+      rows.push({ kind: "tab", tab: line.tab, index: shown, selected: shown === selected, segments });
+      shown++;
+    }
   });
 
   const filtered = state.tabs.find((tab) => tab.sessionId === state.sessionFilter);
@@ -551,11 +583,11 @@ export function view(state: State): View {
     mode: state.renaming === null ? state.mode : "rename",
     typed: state.renaming === null ? state.typed : state.renaming.text,
     placeholder: state.renaming === null ? "" : state.renaming.tab.ownTitle,
-    hinting: matches.length > 0,
+    hinting: matches.size > 0,
     filterName: state.sessionFilter === "" || filtered === undefined ? "" : filtered.session,
     shown,
     total: state.tabs.length,
-    sessions: new Set(state.tabs.map((tab) => tab.sessionId)).size,
+    sessions: filtering ? sessions.size : new Set(state.tabs.map((tab) => tab.sessionId)).size,
     help: state.renaming !== null ? HELP_RENAME : state.mode === "type" ? HELP_TYPE : HELP_MOVE,
     message: state.message,
   };

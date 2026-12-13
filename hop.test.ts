@@ -229,10 +229,12 @@ test("only visible rows are searched under a filter", () => {
   assert.equal(state.message, "No match");
 });
 
-test("no match sets the message and clears typed", () => {
+test("no match leaves an empty list until the next search", () => {
   const state = createState(sample());
   assert.equal(type(state, "qq"), null);
-  assert.equal(state.typed, "");
+  assert.equal(state.typed, "qq");
+  assert.equal(view(state).shown, 0);
+  assert.deepEqual(view(state).rows, []);
   assert.equal(state.message, "No match");
   assert.equal(view(state).message, "No match");
   press(state, "m");
@@ -505,6 +507,7 @@ test("a two-key hint is completed with two key presses", () => {
   assert.equal(state.hintTyped, "s");
   assert.equal(state.typed, "xy");
   // Only the hints starting with "s" stay up, showing what's left to type.
+  assert.deepEqual(titles(view(state)), ["xy26", "xy27", "xy28", "xy29"]);
   const left = hints(view(state));
   assert.deepEqual(
     left.map((h) => h.hint),
@@ -537,15 +540,78 @@ test("a key that completes no two-key hint starts a new search", () => {
   assert.equal(state.typed, "x");
 });
 
-test("segments concatenate back to the full title and session name", () => {
+test("two letters show only matching tabs with their full titles and headings", () => {
   const state = createState(sample());
   const expected = ["rex main", "claude review", "nvim Makefile", "server logs", "dotfiles", "zsh aliases", "make remake"];
-  for (const keys of ["", "m", "ma", "er"]) {
-    const s = createState(sample());
-    type(s, keys);
-    assert.deepEqual(view(s).rows.map(rowText), expected, `after typing "${keys}"`);
-  }
   assert.deepEqual(view(state).rows.map(rowText), expected);
+  press(state, "m");
+  assert.deepEqual(view(state).rows.map(rowText), expected);
+  press(state, "a");
+  const v = view(state);
+  assert.deepEqual(v.rows.map(rowText), ["rex main", "nvim Makefile", "dotfiles", "make remake"]);
+  assert.deepEqual([v.shown, v.total], [2, 5]);
+  assert.deepEqual(v.rows.flatMap(r => r.kind === "tab" ? [[r.index, r.selected]] : []), [[0, true], [1, false]]);
+  press(state, "Backspace");
+  assert.deepEqual(view(state).rows.map(rowText), expected);
+  assert.deepEqual(press(state, "Enter"), { type: "jump", tab: state.tabs[2] });
+});
+
+test("arrows, Enter and rename only target matches, including distant tabs", () => {
+  const tabs = [tab("s0", "empty", "console", {current:true}), tab("s1", "alpha", "review"),
+    ...Array.from({length: 100}, (_, i) => tab("s2", "skipped", "other" + i)),
+    tab("s3", "omega", "release")];
+  const state = createState(tabs);
+  type(state, "re");
+  assert.deepEqual(view(state).rows.map(rowText), ["alpha", "review", "omega", "release"]);
+  assert.equal(view(state).sessions, 2);
+  press(state, "ArrowUp");
+  assert.deepEqual(press(state, "Enter"), { type: "jump", tab: tabs.at(-1) });
+  const rename = createState(tabs);
+  type(rename, "re");
+  press(rename, "ArrowDown");
+  press(rename, "Rename");
+  assert.equal(rename.renaming?.tab, tabs.at(-1));
+  assert.equal(rename.selected, tabs.length - 1);
+});
+
+test("a failed search cannot open a hidden tab and can pick up a late match", () => {
+  const state = createState(sample());
+  type(state, "zz");
+  assert.equal(press(state, "Enter"), null);
+  assert.equal(press(state, "Rename"), null);
+  assert.equal(state.renaming, null);
+  const remote = tab("s3", "remote", "fizz buzz");
+  addTabs(state, [remote]);
+  assert.deepEqual(titles(view(state)), [remote.title]);
+  assert.equal(view(state).message, "");
+  assert.deepEqual(press(state, "Enter"), {type:"jump",tab:remote});
+});
+
+test("only matching session shortcuts survive without matching titles", () => {
+  const state=createState([tab("s1","reviews","shell"),tab("s2","other","editor"),tab("s3","reports","logs")]);
+  type(state,"re");
+  assert.deepEqual(view(state).rows.map(rowText),["reviews","reports"]);
+  assert.equal(press(state,"Enter"), null);
+  assert.equal(press(state,"s"),null);
+  assert.deepEqual(titles(view(state)),["logs"]);
+});
+
+test("matching tabs recompute status headings and respect an existing filter", () => {
+  const state = createState([
+    tab("s1","work","read", {status:"working"}), tab("s1","work","run", {status:"working"}),
+    tab("s1","work","shell"), tab("s2","qa","review", {status:"done"}), tab("s2","qa","retest",{status:"working"}),
+  ]);
+  setGroup(state, "status");
+  type(state,"re");
+  const v=view(state);
+  assert.deepEqual(titles(v), ["read", "retest", "review"]);
+  assert.deepEqual(v.rows.flatMap(row=>row.kind==="status"?[[row.status,row.count]]:[]),[["working",2],["done",1]]);
+  press(state,"Escape");
+  toggleStatus(state,"working");
+  type(state,"re");
+  assert.deepEqual(titles(view(state)),["read","retest"]);
+  press(state,"Escape");
+  assert.deepEqual(titles(view(state)),["read","run","retest"]);
 });
 
 test("one segment per matching word carries the hint and covers the two matched characters", () => {

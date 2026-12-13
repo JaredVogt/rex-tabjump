@@ -390,7 +390,7 @@ function render() {
   }
   const v = view(state);
   document.body.classList.toggle("hinting", v.hinting);
-  el("count").textContent = `${v.shown}/${v.total} tabs · ${v.sessions} sessions`;
+  el("count").textContent = `${v.shown}/${v.total} tabs · ${v.sessions} ${v.sessions === 1 ? "session" : "sessions"}`;
 
   const typed = node("span", "typed", v.typed);
   if (v.mode !== "move" || v.typed !== "") typed.append(node("span", "caret"));
@@ -449,7 +449,8 @@ function render() {
     if (row.selected) selectedRow = line;
     rows.append(line);
   }
-  if (v.shown === 0) list.append(node("div", "empty", "No tabs."));
+  if (!v.rows.length && !v.hinting) list.append(node("div", "empty", v.typed ? "No matching tabs." : "No tabs."));
+  if (v.hinting && (!selectedRow || v.rows.find((r) => r.kind === "tab")?.selected)) list.scrollTop = 0;
   if (selectedRow) selectedRow.scrollIntoView({ block: "nearest" });
 
   footer.className = v.message ? "error" : "";

@@ -129,7 +129,7 @@ export function frame(state: State, cols: number, rows: number): string {
   // With hints up, everything that isn't a match steps back.
   const dim = v.hinting;
 
-  const count = `${v.shown}/${v.total} tabs · ${v.sessions} sessions`;
+  const count = `${v.shown}/${v.total} tabs · ${v.sessions} ${v.sessions === 1 ? "session" : "sessions"}`;
   const heading = "Jump to tab";
   out.push(
     " " +
@@ -167,14 +167,14 @@ export function frame(state: State, cols: number, rows: number): string {
   );
   out.push(" " + switches.join(" ") + "   " + bubbles.join("  "));
 
-  // Body lines, each tagged with the tab index it shows (or -1 for headers).
-  const body: { text: string; index: number }[] = [];
+  // Track the selection in the filtered list, including its headings.
+  const body: { text: string; selected?: boolean }[] = [];
   for (const row of v.rows) {
     if (row.kind === "session" || row.kind === "status") {
-      if (body.length > 0) body.push({ text: "", index: -1 });
+      if (body.length > 0) body.push({ text: "" });
       const color = row.kind === "session" ? SESSION : statusColor(row.status);
       const count = row.kind === "status" ? sgr("2", ` ${row.count}`) : "";
-      body.push({ text: " " + draw(row.segments, width, `${dim ? "2" : "1"};${color}`).text + count, index: -1 });
+      body.push({ text: " " + draw(row.segments, width, `${dim ? "2" : "1"};${color}`).text + count });
       continue;
     }
     const tab = row.tab;
@@ -193,14 +193,14 @@ export function frame(state: State, cols: number, rows: number): string {
     const tail = extras ? "  " + sgr(dim ? "2" : statusColor(tab.status), extras) : "";
     const pointer = row.selected ? sgr(dim ? "2;36" : "36", "›") : " ";
     const line = `${pointer} ${dim ? sgr("2", marker) : marker} ${title.text}${pad}${tail}`;
-    body.push({ text: " " + (row.selected ? bar(line, width) : line), index: row.index });
+    body.push({ text: " " + (row.selected ? bar(line, width) : line), selected: row.selected });
   }
-  if (v.shown === 0) body.push({ text: " " + sgr("2", "No tabs."), index: -1 });
+  if (!v.rows.length && !v.hinting) body.push({ text: " " + sgr("2", v.typed ? "No matching tabs." : "No tabs.") });
 
   // Scroll so the selected row stays in view.
   const room = Math.max(1, rows - out.length - 2);
   let top = 0;
-  const selLine = body.findIndex((line) => line.index >= 0 && line.index === state.selected);
+  const selLine = body.findIndex((line) => line.selected);
   if (body.length > room && selLine >= 0) {
     top = Math.min(Math.max(0, selLine - Math.floor(room / 2)), body.length - room);
   }

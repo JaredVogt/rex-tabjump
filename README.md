@@ -54,8 +54,11 @@ The panel opens in type mode, with the selection on the tab you are in.
 | Backspace | Undo a letter, then a filter | The same |
 | Esc | Go to move mode | Drop a search, then close |
 
-The two letters can be anywhere inside a word, not only at its start. If just
-one word on screen matches, there is no hint to type.
+Type two letters to show only tabs whose titles contain that pair.
+The letters can occur anywhere in a word, in either case. A single
+target opens immediately in type mode. With several matches, type
+the highlighted hint or use the arrows and Enter. Backspace removes
+the last character and restores the list within your current filters.
 
 Session names and the status words above the list take hints too. Picking a
 session shows only its tabs; picking a status shows only tabs in that state.
