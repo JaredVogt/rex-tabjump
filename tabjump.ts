@@ -7,9 +7,20 @@
 // Opened by the `tabjump_open` action in ./init.lua. Run it by hand with
 // `node tabjump.ts --list` to print the rows without the panel.
 
-import { addTabs, createState, press, renamed, view, type Segment, type State } from "./hop.ts";
 import { charWidth, clip, clipStyled, shown, tail, widthOf } from "./terminal.ts";
-import { SELF_BLOCK, appDo, blockCall, goBack, jump, loadRemoteTabs, loadTabs, rename, type Tab } from "./tabs.ts";
+import { addTabs, createState, press, renamed, view, type Segment, type State } from "./hop.ts";
+import {
+  SELF_BLOCK,
+  appDo,
+  blockCall,
+  goBack,
+  jump,
+  loadRemoteTabs,
+  loadTabs,
+  readHistory,
+  rename,
+  type Tab,
+} from "./tabs.ts";
 
 process.title = "rex-tabjump";
 
@@ -244,7 +255,7 @@ export function keysOf(chunk: string): string[] {
 
 // Starts the panel, and returns the way to add tabs that arrive later.
 function runPanel(tabs: Tab[]): (more: Tab[]) => void {
-  const state = createState(tabs);
+  const state = createState(tabs, readHistory());
   const out = process.stdout;
   const stdin = process.stdin;
   let last = "";
@@ -276,7 +287,7 @@ function runPanel(tabs: Tab[]): (more: Tab[]) => void {
     leaving = true;
     try {
       await bumpSettled();
-      await jump(tab);
+      await jump(tab, state.tabs.find((t) => t.current));
       close(0, true);
     } catch (err) {
       busy = false;

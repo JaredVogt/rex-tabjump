@@ -1,8 +1,10 @@
--- remote: reads or switches tabs on another Rex host. Run by tabs.ts with
+-- remote: reads or switches tabs on a Rex host. Run by tabs.ts with
 -- `rex do`; Rex's config doesn't load it.
 --
--- Connecting to a host takes a couple of seconds, so everything a panel
--- wants from one is fetched here over a single connection:
+-- Each `rex` command costs a process and a connection, so everything a
+-- panel wants from a host is fetched here over a single connection. That
+-- matters most for another host, which takes a couple of seconds to reach,
+-- but a list of this machine's tabs is read here too ("host" left out):
 --
 --   rex do remote.lua --args '{"mode":"list","host":"devbox"}'
 --   rex do remote.lua --args '{"mode":"select","host":"devbox","session_id":"…","window_id":"…","app":"Mi5"}'
@@ -37,10 +39,18 @@ local function app_client(server, want)
   return first
 end
 
+-- A host's server; with no label, this machine's.
+local function server_of(label)
+  if label == nil or label == "" then
+    return { call = rex.call, session = rex.session, block = rex.block }
+  end
+  return rex.server(label)
+end
+
 local function list(label)
-  local server = rex.server(label)
+  local server = server_of(label)
   local found, err = server.call("session.list")
-  if found == nil then error(label .. ": " .. tostring(err), 0) end
+  if found == nil then error((label ~= nil and label ~= "" and label or "this machine") .. ": " .. tostring(err), 0) end
   local out = {
     sessions = {},
     blocks = {},

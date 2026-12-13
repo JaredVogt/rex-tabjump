@@ -4,7 +4,7 @@
 //
 // Picking a tab in type mode jumps to it. In move mode it only puts the
 // selection there: Enter jumps, and "Rename" (Ctrl+R, in either mode) renames
-// the selected tab.
+// the selected tab. 9, before anything is typed, jumps back to the last tab.
 //
 // Pure: no Node, no DOM, no side effects. The web server serves this file to
 // the browser with its types stripped, so keep it to erasable TypeScript.
@@ -48,6 +48,7 @@ export type State = {
   selected: number; // index into the visible tabs
   message: string; // one-line notice such as "No match", or ""
   renaming: Renaming | null; // the name being typed for a tab, if one is
+  history: History;
 };
 
 /**
@@ -56,9 +57,26 @@ export type State = {
  */
 export type History = { from: string; to: string };
 
+/** The key that goes back to the last tab. */
+export const BACK_KEY = "9";
+
 /** What names a tab across panel openings: its host, session and window. */
 export function tabKey(tab: Pick<Tab, "host" | "sessionId" | "windowId">): string {
   return `${tab.host}\t${tab.sessionId}\t${tab.windowId}`;
+}
+
+/**
+ * The tab 9 goes to. Standing where the last jump went, that is where it
+ * came from, so 9 twice flips between two tabs. Anywhere else, having moved
+ * on without the panel, it is where the last jump went.
+ */
+export function lastTab(state: State): Tab | undefined {
+  const current = state.tabs.find((tab) => tab.current);
+  const { from, to } = state.history;
+  const want = current !== undefined && tabKey(current) === to ? from : to;
+  if (want === "") return undefined;
+  const tab = state.tabs.find((t) => tabKey(t) === want);
+  return tab === current ? undefined : tab;
 }
 
 /** A rename under way: the tab, and the name typed for it so far. */
@@ -123,8 +141,8 @@ export type Action =
   | { type: "close" }
   | null;
 
-const HELP_TYPE = "2 letters + hint jump · ctrl+r rename · tab sessions/status · esc move";
-const HELP_MOVE = "j/k or 2 letters + hint select · enter jump · ctrl+r rename · esc close";
+const HELP_TYPE = "2 letters + hint jump · 9 last tab · ctrl+r rename · tab sessions/status · esc move";
+const HELP_MOVE = "j/k or 2 letters + hint select · enter jump · 9 last tab · ctrl+r rename · esc close";
 const HELP_RENAME = "enter save · an empty name goes back to the tab's own · esc cancel";
 
 // ---- What is on screen ---------------------------------------------------
@@ -289,7 +307,7 @@ function findMatches(state: State, all: Line[]): Match[] {
 
 // ---- Keys ----------------------------------------------------------------
 
-export function createState(tabs: Tab[]): State {
+export function createState(tabs: Tab[], history: History = { from: "", to: "" }): State {
   return {
     tabs,
     mode: "type",
@@ -304,6 +322,7 @@ export function createState(tabs: Tab[]): State {
     ),
     message: "",
     renaming: null,
+    history,
   };
 }
 
@@ -434,6 +453,13 @@ export function press(state: State, key: string): Action {
   // characters and hint keys like any other.
   if (state.mode === "move" && state.typed === "" && (key === "j" || key === "k")) {
     move(state, key === "j" ? 1 : -1);
+    return null;
+  }
+  // Like j and k, only while nothing is typed: in a search it is a character.
+  if (key === BACK_KEY && state.typed === "") {
+    const tab = lastTab(state);
+    if (tab !== undefined) return { type: "jump", tab };
+    state.message = state.history.to === "" ? "No last tab yet" : "The last tab isn't in the list";
     return null;
   }
   if (key === "Backspace") {

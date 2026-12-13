@@ -11,6 +11,7 @@ import {
   press,
   renamed,
   setGroup,
+  tabKey,
   toggleStatus,
   view,
   type Row,
@@ -84,7 +85,7 @@ test("starts in type mode with nothing labelled", () => {
   assert.equal(v.mode, "type");
   assert.equal(v.hinting, false);
   assert.equal(hints(v).length, 0);
-  assert.equal(v.help, "2 letters + hint jump · ctrl+r rename · tab sessions/status · esc move");
+  assert.equal(v.help, "2 letters + hint jump · 9 last tab · ctrl+r rename · tab sessions/status · esc move");
   assert.deepEqual([v.shown, v.total, v.sessions], [5, 5, 2]);
 });
 
@@ -310,7 +311,7 @@ test("Escape goes to move mode, a second Escape closes", () => {
   assert.equal(state.mode, "move");
   assert.equal(state.typed, "");
   assert.equal(state.sessionFilter, "s2"); // the filter stays
-  assert.equal(view(state).help, "j/k or 2 letters + hint select · enter jump · ctrl+r rename · esc close");
+  assert.equal(view(state).help, "j/k or 2 letters + hint select · enter jump · 9 last tab · ctrl+r rename · esc close");
   assert.deepEqual(press(state, "Escape"), { type: "close" });
 });
 
@@ -788,4 +789,70 @@ test("tabs added late join the list and leave the selection on its tab", () => {
   assert.equal(v.total, 6);
   assert.equal(v.sessions, 3);
   assert.equal(titles(v).at(-1), "tail errors");
+});
+
+// ---- 9: the last tab -------------------------------------------------------
+
+// The sample with "zsh aliases" current instead of "server logs".
+function onZsh(): Tab[] {
+  return sample().map((t) => ({ ...t, current: t.title === "zsh aliases" }));
+}
+const keyOf = (tabs: Tab[], title: string) => tabKey(tabs.find((t) => t.title === title)!);
+
+test("9 goes back where the last jump came from, so twice flips two tabs", () => {
+  // Jumped from "server logs" to "zsh aliases", and still there.
+  const tabs = onZsh();
+  const state = createState(tabs, { from: keyOf(tabs, "server logs"), to: keyOf(tabs, "zsh aliases") });
+  const action = press(state, "9");
+  assert.equal(action?.type, "jump");
+  assert.equal(action?.type === "jump" && action.tab.title, "server logs");
+});
+
+test("9 goes to where the last jump went once you have moved on without the panel", () => {
+  // Jumped to "zsh aliases", then switched to "server logs" some other way.
+  const tabs = sample();
+  const state = createState(tabs, { from: keyOf(tabs, "claude review"), to: keyOf(tabs, "zsh aliases") });
+  const action = press(state, "9");
+  assert.equal(action?.type === "jump" && action.tab.title, "zsh aliases");
+});
+
+test("9 works in move mode too", () => {
+  const tabs = onZsh();
+  const state = createState(tabs, { from: keyOf(tabs, "server logs"), to: keyOf(tabs, "zsh aliases") });
+  press(state, "Escape");
+  assert.equal(state.mode, "move");
+  const action = press(state, "9");
+  assert.equal(action?.type === "jump" && action.tab.title, "server logs");
+});
+
+test("9 with no history says so and stays open", () => {
+  const state = createState(sample());
+  assert.equal(press(state, "9"), null);
+  assert.equal(view(state).message, "No last tab yet");
+});
+
+test("9 says so when the last tab is gone", () => {
+  const tabs = sample();
+  const state = createState(tabs, { from: "", to: tabKey({ host: "", sessionId: "s9", windowId: "gone" }) });
+  assert.equal(press(state, "9"), null);
+  assert.equal(view(state).message, "The last tab isn't in the list");
+});
+
+test("9 finds a tab on another host once that host's tabs arrive", () => {
+  const tabs = sample();
+  const remote = tab("r1", "box @devbox", "remote shell", { host: "devbox" });
+  const state = createState(tabs, { from: "", to: tabKey(remote) });
+  assert.equal(press(state, "9"), null);
+  addTabs(state, [remote]);
+  const action = press(state, "9");
+  assert.equal(action?.type === "jump" && action.tab.title, "remote shell");
+});
+
+test("after a search character, 9 is a search character", () => {
+  const tabs = onZsh();
+  const state = createState(tabs, { from: keyOf(tabs, "server logs"), to: keyOf(tabs, "zsh aliases") });
+  assert.equal(press(state, "m"), null);
+  // Searched for "m9", which nothing has, rather than jumping.
+  assert.equal(press(state, "9"), null);
+  assert.equal(view(state).message, "No match");
 });

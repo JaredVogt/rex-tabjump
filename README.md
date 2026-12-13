@@ -48,6 +48,7 @@ The panel opens in type mode, with the selection on the tab you are in.
 | Up, Down, Ctrl+P, Ctrl+N | Move the selection | Move the selection |
 | `j`, `k` | Search letters | Move the selection, while nothing is typed |
 | Enter | Jump to the selected tab | Jump to the selected tab |
+| `9` | Jump to the last tab, while nothing is typed | The same |
 | Ctrl+R | Rename the selected tab | Rename the selected tab |
 | Tab | Group by session or by status | The same |
 | Backspace | Undo a letter, then a filter | The same |
@@ -58,6 +59,13 @@ one word on screen matches, there is no hint to type.
 
 Session names and the status words above the list take hints too. Picking a
 session shows only its tabs; picking a status shows only tabs in that state.
+
+### The last tab
+
+`9` jumps back to the tab the panel last took you from, so ⌘O 9 twice
+flips between two tabs. The panel only knows the jumps it made itself: if
+you have since moved to another tab some other way, `9` goes to where its
+last jump went instead.
 
 ### Renaming
 
@@ -79,7 +87,7 @@ require("tabjump").setup{
   left = 0.25,         -- its left edge, as a fraction of the window's width
   top = 0.12,          -- its top edge, as a fraction of the window's height
   height = 0.7,        -- its height, as a fraction of the window's height
-  font_bump = 4,       -- font size steps above your terminal font; 0 for none
+  font_bump = 0,       -- font size steps above your terminal font; 0 for none
   web_key = "cmd+j",   -- open the web panel; false for no shortcut
   web_width = 900,     -- the web panel's width in pixels; 1 or less is a fraction of the window
   rexweb = "~/Applications/RexWeb.app",

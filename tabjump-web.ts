@@ -14,7 +14,7 @@ import { readFile } from "node:fs/promises";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
-import { SELF_BLOCK, goBack, jump, loadRemoteTabs, loadTabs, rename, type Tab } from "./tabs.ts";
+import { SELF_BLOCK, goBack, jump, loadRemoteTabs, loadTabs, readHistory, rename, type Tab } from "./tabs.ts";
 
 process.title = "rex-tabjump-web";
 
@@ -187,7 +187,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return send(res, 200, "text/javascript", await hopJs);
   }
   if (route === "GET tabs") {
-    return send(res, 200, "application/json", JSON.stringify({ tabs: await tabs }));
+    return send(res, 200, "application/json", JSON.stringify({ tabs: await tabs, history: readHistory() }));
   }
   if (route === "GET more") {
     return send(res, 200, "application/json", JSON.stringify({ tabs: await remote }));
@@ -198,7 +198,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       typeof input === "object" && input !== null && "index" in input ? Number(input.index) : -1;
     const tab = (await listed())[index];
     if (tab === undefined) return send(res, 400, "application/json", JSON.stringify({ error: "no such tab" }));
-    await jump(tab);
+    const all = await listed();
+    await jump(tab, all.find((t) => t.current));
     send(res, 200, "application/json", "{}");
     return shutdown(0);
   }

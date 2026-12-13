@@ -16,7 +16,7 @@
 --     left = 0.25,                      -- its left edge, as a fraction of the window's width
 --     top = 0.12,                       -- its top edge, as a fraction of the window's height
 --     height = 0.7,                     -- its height, as a fraction of the window's height
---     font_bump = 4,                    -- font size steps above your terminal font; 0 for none
+--     font_bump = 0,                    -- font size steps above your terminal font; 0 for none
 --     web_key = "cmd+j",                -- open the web version; false for no shortcut. Unless you
 --                                       -- set it yourself, it is bound only when RexWeb is installed
 --     web_width = 900,                  -- the web panel's width in pixels; 1 or less is a fraction
@@ -89,7 +89,7 @@ local defaults = {
   left = 0.25,
   top = 0.12,
   height = 0.7,
-  font_bump = 4,
+  font_bump = 0,
   web_key = "cmd+j",
   web_width = 900,
   rexweb = HOME .. "/Applications/RexWeb.app",

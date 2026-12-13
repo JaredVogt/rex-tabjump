@@ -349,34 +349,47 @@ async function loadWindow(
   };
 }
 
+// A host's sessions, its terminals' title, status and process, and its
+// clients, read over a single connection by remote.lua; host "" is this
+// machine. One `rex do` in place of a `rex` command per tab and pane.
+async function listHost(host: string): Promise<Json> {
+  const args = JSON.stringify({ mode: "list", host });
+  return obj(JSON.parse(await rex(["do", REMOTE, "--args", args], host === "" ? 5000 : 10000)));
+}
+
+// The tabs in a listing from listHost(), session by session.
+function hostTabs(host: string, found: Json, web: Map<string, Page>, hostId: string): Promise<Tab[][]> {
+  const blocks = obj(found.blocks);
+  const shared: Shared = {
+    host,
+    web,
+    clients: clientsBySession(list(found.clients)),
+    hostId,
+    read: async (_sessionId, blockId, method) => obj(obj(blocks[blockId])[method]),
+  };
+  return Promise.all(
+    list(found.sessions).map((s) => {
+      const id = str(s.session_id);
+      const view = obj(s.view);
+      const label = str(s.label) || id.slice(-6);
+      // Another host's name goes with the session's, to tell it from one here.
+      const name = host === "" ? label : `${label} @${host}`;
+      return Promise.all(
+        list(view.windows).map((w) => loadWindow(id, name, str(view.active_window_id), w, shared)),
+      );
+    }),
+  );
+}
+
 export async function loadTabs(): Promise<Tab[]> {
   // Opened from a tab on this machine, the panel's session is where you are.
   if (RETURN_SESSION === "" && SELF_BLOCK !== "") rememberLocal(process.env.REX_SESSION ?? "");
-  const [listing, web, clients, who] = await Promise.all([
-    rexJson(["ls", "--json"]),
+  const [found, web, who] = await Promise.all([
+    listHost(""),
     webPanes(),
-    localClients,
     rexJson(["whoami", "--json"]).catch((): Json => ({})),
   ]);
-  const shared: Shared = {
-    host: "",
-    web,
-    clients: clientsBySession(clients),
-    hostId: str(who.host_id),
-    read: blockCall,
-  };
-  const sessions = list(listing.sessions);
-  const perSession = await Promise.all(
-    sessions.map(async (s) => {
-      const id = str(s.session_id);
-      const name = str(s.label) || id.slice(-6);
-      // A session that closed since the listing, or didn't answer, shows no
-      // tabs; the others still do.
-      const view = await rexJson(["window", "ls", "-s", id, "--json"]).catch((): Json => ({}));
-      const active = str(view.active_window_id);
-      return Promise.all(list(view.windows).map((w) => loadWindow(id, name, active, w, shared)));
-    }),
-  );
+  const perSession = await hostTabs("", found, web, str(who.host_id));
 
   // Labels: first letter picks the session, second the tab within it. When
   // that doesn't fit, fall back to plain sequential pairs.
@@ -394,30 +407,9 @@ export async function loadTabs(): Promise<Tab[]> {
   return perSession.flat();
 }
 
-// One host's tabs, read over a single connection by remote.lua.
+// One other host's tabs.
 async function loadHost(host: string): Promise<Tab[]> {
-  const args = JSON.stringify({ mode: "list", host });
-  const found = obj(JSON.parse(await rex(["do", REMOTE, "--args", args], 10000)));
-  const blocks = obj(found.blocks);
-  const shared: Shared = {
-    host,
-    web: new Map(),
-    clients: clientsBySession(list(found.clients)),
-    hostId: "",
-    read: async (_sessionId, blockId, method) => obj(obj(blocks[blockId])[method]),
-  };
-  const perSession = await Promise.all(
-    list(found.sessions).map((s) => {
-      const id = str(s.session_id);
-      const view = obj(s.view);
-      // The host's name goes with the session's, to tell it from one here.
-      const name = `${str(s.label) || id.slice(-6)} @${host}`;
-      return Promise.all(
-        list(view.windows).map((w) => loadWindow(id, name, str(view.active_window_id), w, shared)),
-      );
-    }),
-  );
-  return perSession.flat();
+  return (await hostTabs(host, await listHost(host), new Map(), "")).flat();
 }
 
 // The tabs on every other host this machine knows, which take a couple of
@@ -472,12 +464,15 @@ export async function jumpToPane(client: string, from: Destination, target: Dest
   await rex(["block", "focus", "-s", target.sessionId, block]);
 }
 
-export async function jump(tab: Tab): Promise<void> {
+/** Shows `tab`. `from` is the tab the panel was opened over, if known. */
+export async function jump(tab: Tab, from?: Tab): Promise<void> {
   if (tab.host !== "") {
-    return void (await rex(await selectArgs(tab.host, tab.sessionId, tab.windowId), 15000));
+    await rex(await selectArgs(tab.host, tab.sessionId, tab.windowId), 15000);
+    return rememberJump(from, tab);
   }
   if (!tab.current) await appDo("session.select", `session_id=${tab.sessionId}`, `window_id=${tab.windowId}`);
   rememberLocal(tab.sessionId);
+  rememberJump(from, tab);
   // After the switch, not before: on showing a tab the app focuses the pane
   // it last had focused there, which would undo a focus set first.
   if (tab.focusBlock !== "") {
