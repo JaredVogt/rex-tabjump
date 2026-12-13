@@ -1,0 +1,569 @@
+<!-- zmock: Jump to tab panel, five ways to show more per-tab information · 2026-11-24 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jump to tab · tab info options</title>
+<link rel="stylesheet" href="mock-header.css">
+<style>
+  /* Nothing on this page animates: a page in a Rex pane should only paint
+     when something changes. */
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: #0f172a; color: #e2e8f0; font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+
+  /* ---- Mock controls (gallery chrome, not part of the design) ---------- */
+  .controls { padding: 14px 26px 0; display: grid; gap: 10px; }
+  .controls .line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .controls .label { color: #94a3b8; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; width: 62px; flex: none; }
+  .controls button {
+    font: inherit; color: #cbd5e1; background: #1e293b; border: 1px solid #334155;
+    border-radius: 6px; padding: 4px 9px; cursor: pointer;
+  }
+  .controls button:hover { border-color: #64748b; }
+  .controls button.on { background: #e2e8f0; color: #0f172a; border-color: #e2e8f0; font-weight: 600; }
+  .controls button:disabled { opacity: .3; cursor: default; border-color: #334155; }
+  .controls button kbd { font: inherit; opacity: .6; margin-right: 5px; }
+  .about { padding: 12px 26px 0; max-width: 900px; color: #cbd5e1; }
+  .about h2 { margin: 0 0 2px; font-size: 15px; color: white; }
+  .about p { margin: 0; }
+  .about .cost { color: #94a3b8; margin-top: 3px; }
+  .stage { padding: 14px 26px 40px; }
+  @media (max-width: 560px) { .controls, .about, .stage { padding-left: 14px; padding-right: 14px; } .controls .label { width: 100%; } }
+
+  /* ---- The panel: tokens copied from tabjump/panel.html ---------------- */
+  .panel {
+    --bg: #0b2e1a;
+    --fg: #e4f1e8;
+    --dim: #8fb09c;
+    --session: #8cdcaa;
+    --selected: #1f5a37;
+    --chip-bg: #f2c94c;
+    --chip-fg: #14210f;
+    --box: rgba(255, 255, 255, 0.06);
+    --line: rgba(255, 255, 255, 0.09);
+    --working: #f2c94c;
+    --waiting: #d79bf0;
+    --error: #ff8a80;
+    --done: #8cdcaa;
+    max-width: 900px;
+    min-height: 560px;
+    background: var(--bg);
+    color: var(--fg);
+    font: 15px/1.35 -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif;
+    display: flex;
+    flex-direction: column;
+    padding: 14px 10px 10px;
+    border-radius: 10px;
+    cursor: default;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  /* Stands in for the background picture: the same neutral colours the real
+     panel switches to when background.gif is present. */
+  .panel.picture {
+    --dim: #c9cfdd;
+    --session: #ffffff;
+    --selected: rgba(255, 255, 255, 0.2);
+    --box: rgba(0, 0, 0, 0.35);
+    --done: #a8e6bf;
+    background: linear-gradient(160deg, #1a2238 0%, #2a1c3a 45%, #0d1a2c 100%);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  }
+  .panel header { display: flex; justify-content: space-between; align-items: baseline; padding: 0 8px; }
+  .panel header h1 { font-size: 15px; font-weight: 600; margin: 0; }
+  .panel #count { color: var(--dim); font-size: 12px; }
+  #filter {
+    display: flex; align-items: center; gap: 10px; margin: 10px 8px 4px; padding: 6px 10px;
+    border-radius: 7px; background: var(--box); min-height: 34px;
+  }
+  #filter .mode { color: var(--dim); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+  #filter .typed { flex: 1; }
+  #filter .scope { color: var(--dim); font-size: 12px; }
+  #list { flex: 1; }
+  #list.vc { flex: none; }
+  .panel footer { color: var(--dim); font-size: 12px; padding: 8px 8px 0; }
+  .panel kbd { font: inherit; color: var(--fg); }
+
+  /* Shared pieces */
+  .session {
+    display: flex; align-items: baseline; gap: 10px;
+    color: var(--session); font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+    padding: 12px 8px 4px;
+  }
+  .session .meta { color: var(--dim); font-weight: 400; letter-spacing: 0; text-transform: none; }
+  .session .meta.right { margin-left: auto; }
+  .row { border-radius: 7px; padding: 5px 8px; }
+  .row.selected { background: var(--selected); }
+  .row.selected .title { font-weight: 600; }
+  .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .dim { color: var(--dim); }
+  .small { font-size: 12px; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+  .nowrap { white-space: nowrap; }
+  .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .muted-tab { opacity: .55; }
+
+  /* Status mark: filled while something is happening or wants you, hollow
+     when the tab is quiet. */
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; border: 1.5px solid var(--dim); opacity: .6; }
+  .dot.working { background: var(--working); border-color: var(--working); opacity: 1; }
+  .dot.waiting { background: var(--waiting); border-color: var(--waiting); opacity: 1; }
+  .dot.failed { background: var(--error); border-color: var(--error); opacity: 1; }
+  .dot.done { background: var(--done); border-color: var(--done); opacity: 1; }
+  .st.working { color: var(--working); }
+  .st.waiting { color: var(--waiting); }
+  .st.failed { color: var(--error); }
+  .st.done { color: var(--done); }
+  .st.idle { color: var(--dim); }
+  .tag {
+    font-size: 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+    border: 1px solid var(--line); color: var(--dim); border-radius: 4px; padding: 0 4px; flex: none;
+  }
+  .tag.here { color: var(--session); border-color: var(--session); }
+  .tag.new { background: var(--chip-bg); color: var(--chip-fg); border-color: transparent; text-shadow: none; }
+  .tag.bad { color: var(--error); border-color: var(--error); }
+  .branch { display: inline-flex; align-items: center; gap: 3px; }
+  .branch svg { width: 10px; height: 10px; flex: none; }
+
+  /* ---- A: two lines ----------------------------------------------------- */
+  .va .row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 1px; align-items: center; }
+  .va .head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .va .right { display: flex; gap: 10px; align-items: baseline; justify-content: flex-end; color: var(--dim); font-size: 12px; white-space: nowrap; }
+  .va .sub { grid-column: 2; color: var(--dim); font-size: 12px; }
+  .va .when { grid-column: 3; text-align: right; font-size: 12px; white-space: nowrap; }
+
+  /* ---- B: columns ------------------------------------------------------- */
+  .vb .cols, .vb .row .cells {
+    display: grid; align-items: center; column-gap: 12px;
+    grid-template-columns: 8px minmax(120px, 1.5fr) 84px 44px 64px minmax(90px, 1fr) 40px;
+  }
+  .vb .cols { padding: 8px 8px 2px; color: var(--dim); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; }
+  .vb .cells > * { min-width: 0; }
+  .vb .name { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .vb .num { text-align: right; }
+  .vb .more { display: none; margin: 4px 0 2px 20px; padding-left: 10px; border-left: 2px solid var(--line); font-size: 12px; color: var(--dim); }
+  .vb .row.selected .more { display: grid; gap: 2px; }
+  .vb .more .p { display: flex; gap: 8px; min-width: 0; }
+  @media (max-width: 700px) {
+    .vb .cols, .vb .row .cells { grid-template-columns: 8px minmax(0, 1fr) 76px 40px; }
+    .vb .c-prog, .vb .c-where, .vb .c-panes { display: none; }
+  }
+
+  /* ---- C: list and detail ---------------------------------------------- */
+  .vc { display: grid; grid-template-columns: minmax(200px, 5fr) 7fr; gap: 10px; align-items: start; }
+  .vc .row { display: flex; align-items: center; gap: 9px; }
+  .vc .row .age { margin-left: auto; color: var(--dim); font-size: 12px; white-space: nowrap; }
+  .vc .detail { background: var(--box); border-radius: 9px; padding: 14px 14px 12px; margin: 12px 8px 0 0; position: sticky; top: 10px; }
+  .vc .detail h2 { margin: 0; font-size: 17px; font-weight: 600; }
+  .vc .detail .statusline { margin: 4px 0 2px; font-size: 13px; }
+  .vc .detail .msg { margin: 0 0 12px; }
+  .vc .kv { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 3px 10px; font-size: 13px; }
+  .vc .kv dt { color: var(--dim); }
+  .vc .kv dd { margin: 0; min-width: 0; }
+  .vc h3 { margin: 14px 0 5px; font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+  .vc .pane { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 0 10px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  .vc .pane .k { color: var(--session); font-weight: 600; }
+  @media (max-width: 700px) { .vc { grid-template-columns: 1fr; } .vc .detail { margin: 6px 8px 0; position: static; } }
+
+  /* ---- D: by what needs you -------------------------------------------- */
+  .vd .group { display: flex; align-items: baseline; gap: 8px; padding: 14px 8px 4px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+  .vd .group .n { color: var(--dim); font-weight: 400; }
+  .vd .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 12px; align-items: baseline; border-left: 3px solid transparent; border-radius: 0 7px 7px 0; padding-left: 10px; margin-left: 5px; }
+  .vd .row.working { border-left-color: var(--working); }
+  .vd .row.waiting { border-left-color: var(--waiting); }
+  .vd .row.failed { border-left-color: var(--error); }
+  .vd .row.done { border-left-color: var(--done); }
+  .vd .head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .vd .sub { grid-column: 1 / -1; font-size: 12px; color: var(--dim); }
+  .vd .quiet { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 6px; }
+  .vd .quiet .row { grid-template-columns: minmax(0, 1fr) auto; }
+
+  /* ---- E: cards --------------------------------------------------------- */
+  .ve .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; padding: 2px 8px 0; }
+  .ve .card { background: var(--box); border: 1px solid transparent; border-radius: 9px; padding: 9px 10px 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .ve .card.selected { border-color: var(--session); background: var(--selected); }
+  .ve .top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .ve .top .title { font-weight: 600; }
+  .ve .top .age { margin-left: auto; font-size: 12px; white-space: nowrap; }
+  .ve .msg { font-size: 12px; color: var(--dim); min-height: 2.7em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ve .map { display: flex; gap: 3px; height: 46px; }
+  .ve .map .p { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 4px; padding: 3px 5px; font-size: 11px; line-height: 1.25; overflow: hidden; background: rgba(0, 0, 0, 0.18); }
+  .ve .map .p.web { border-style: dashed; }
+  .ve .map .p b { display: block; font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ve .map .p span { display: block; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ve .foot { display: flex; gap: 8px; font-size: 12px; color: var(--dim); min-width: 0; }
+</style>
+</head>
+<body>
+<header class="mock-header">
+  <strong>tabjump</strong>
+  <span>Jump to tab · five ways to show more about each tab · sample data, selection moves with j / k</span>
+  <a href="index.html">Mock gallery</a>
+</header>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-branch" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+    <circle cx="3" cy="2.5" r="1.4"/><circle cx="3" cy="9.5" r="1.4"/><circle cx="9" cy="4" r="1.4"/>
+    <path d="M3 4v4M9 5.4c0 2-2.5 1.6-6 2.6"/>
+  </symbol>
+</svg>
+
+<div class="controls">
+  <div class="line" id="variants"><span class="label">Layout</span></div>
+  <div class="line" id="fields"><span class="label">Show</span></div>
+  <div class="line" id="backdrops"><span class="label">Backdrop</span></div>
+</div>
+<div class="about"><h2 id="about-title"></h2><p id="about-text"></p><p class="cost" id="about-cost"></p></div>
+
+<div class="stage">
+  <div class="panel" id="panel">
+    <header><h1>Jump to tab</h1><span id="count"></span></header>
+    <div id="filter"><span class="mode">move</span><span class="typed"></span><span class="scope">All sessions</span></div>
+    <div id="list"></div>
+    <footer><kbd>j</kbd>/<kbd>k</kbd> move · <kbd>f</kbd> hints · <kbd>/</kbd> type · <kbd>Enter</kbd> jump · <kbd>Esc</kbd> close</footer>
+  </div>
+</div>
+
+<script>
+// ---- Sample data: every field Rex and rexweb report for a tab -------------
+const term = (prog, cwd) => ({ kind: "term", prog, cwd });
+const web = (title, url, tabs, loading) => ({ kind: "web", prog: "browser", title, url, tabs, loading: !!loading });
+
+const SESSIONS = [
+  { name: "Rexweb", host: "", clients: ["this Mac", "iPhone"], tabs: [
+    { title: "tab info mocks", st: "working", msg: "Drawing five layouts for the jump panel", app: "claude-code", age: "2m", prog: "claude", cwd: "~/.config/rex/tabjump", branch: "", current: true, active: true,
+      panes: [term("claude", "~/.config/rex/tabjump"), web("Jump to tab · tab info options", "file:///…/mocks/tab-info-options.html", 1)] },
+    { title: "console capture", st: "waiting", msg: "Needs your approval to run make install", app: "claude-code", age: "6m", prog: "claude", cwd: "~/projects/rexweb", branch: "feat/console-capture", unread: true,
+      panes: [term("claude", "~/projects/rexweb")] },
+    { title: "cef engine build", st: "idle", msg: "", app: "", age: "14m", prog: "make", cwd: "~/projects/rexweb/chromium", branch: "feat/cef-engine", floating: 1,
+      panes: [term("make", "~/projects/rexweb/chromium"), term("zsh", "~/projects/rexweb")] },
+    { title: "review notes", st: "idle", msg: "", app: "", age: "1h", prog: "nvim", cwd: "~/projects/rexweb", branch: "fork",
+      panes: [term("nvim", "~/projects/rexweb")] },
+  ] },
+  { name: "Waldo", host: "", clients: ["this Mac"], tabs: [
+    { title: "Server", st: "idle", msg: "", app: "", age: "3h", prog: "waldo-server", cwd: "~/projects/waldo", branch: "main", active: true,
+      panes: [term("waldo-server", "~/projects/waldo")] },
+    { title: "game ui", st: "done", msg: "Sprite picker passes all 14 tests", app: "claude-code", age: "20m", prog: "claude", cwd: "~/projects/waldo", branch: "feat/sprite-picker", unread: true,
+      panes: [term("claude", "~/projects/waldo"), web("Where's Waldo", "http://127.0.0.1:4583/", 3)] },
+    { title: "tests", st: "failed", msg: "", app: "", age: "3m", prog: "zsh", exit: 1, cwd: "~/projects/waldo", branch: "feat/sprite-picker",
+      panes: [term("zsh", "~/projects/waldo")] },
+  ] },
+  { name: "wolffbrain", host: "wolffbrain.exe.xyz", clients: [], tabs: [
+    { title: "db migrate", st: "working", msg: "Applying migration 0042 to the staging copy", app: "claude-code", age: "40s", prog: "claude", cwd: "~/wolffbrain", branch: "fix/order-index", active: true,
+      panes: [term("claude", "~/wolffbrain"), term("sqlite3", "~/wolffbrain/data")] },
+    { title: "logs", st: "idle", msg: "", app: "", age: "2d", prog: "tail", cwd: "/var/log/wolffbrain", branch: "", muted: true,
+      panes: [term("tail", "/var/log/wolffbrain")] },
+    { title: "docs", st: "idle", msg: "", app: "", age: "5h", prog: "browser", cwd: "", branch: "",
+      panes: [web("Deploying to exe.dev", "https://exe.dev/docs/deploy", 2, true)] },
+  ] },
+];
+const TABS = SESSIONS.flatMap((s) => s.tabs.map((t) => ({ ...t, session: s })));
+
+// ---- What can be shown ----------------------------------------------------
+const FIELDS = [
+  ["msg", "Status message"], ["age", "Since when"], ["app", "Reporting app"], ["prog", "Program"],
+  ["exit", "Exit code"], ["cwd", "Folder"], ["branch", "Git branch"], ["host", "Host"],
+  ["panes", "Panes"], ["float", "Floating panes"], ["web", "Browser page"],
+  ["clients", "Attached devices"], ["active", "Session's active tab"], ["flags", "Unread / muted"],
+];
+const VARIANTS = [
+  { id: "a", name: "Two lines", title: "A · Two lines per tab",
+    text: "Closest to today's panel. The status message sits under the tab name; program and folder sit on the right, with the status word and how long it has been that way under them. Tabs with nothing to say stay one line tall.",
+    cost: "Cost: status message, age, program and folder are one extra lookup per tab. The branch is one git call per tab on top." },
+  { id: "b", name: "Columns", title: "B · Columns",
+    text: "One line per tab, every field in its own column, so you can run your eye down \"status\" or \"folder\". The message and pane list appear only under the selected row.",
+    cost: "Cost: same lookups as A for every tab. Narrow panes drop the right-hand columns." },
+  { id: "c", name: "List + detail", title: "C · Short list, full detail for the selection",
+    text: "The list stays as light as today's. Everything else, including each pane, the browser page and the host, is shown for the selected tab only.",
+    cost: "Cost: the cheapest. Only the selected tab is looked up, so the panel opens as fast as it does now and can show every field." },
+  { id: "d", name: "By status", title: "D · Grouped by what needs you",
+    text: "Drops the session grouping. Tabs waiting on you or failed come first, then working, then finished, then everything quiet in a compact grid. The session becomes a tag on each row.",
+    cost: "Cost: same lookups as A. Changes the hint order, since rows no longer follow session order." },
+  { id: "e", name: "Cards", title: "E · Cards with a pane map",
+    text: "Each tab is a card showing its panes as boxes: what runs in each, and the page in a browser pane. Reads well with a few tabs per session; takes about twice the room of a list.",
+    cost: "Cost: the most. Needs every pane of every tab, plus one rexweb listing for the browser pages." },
+];
+
+// ---- Small builders -------------------------------------------------------
+function h(tag, cls, ...kids) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  for (const k of kids) if (k !== null && k !== undefined && k !== "") n.append(k);
+  return n;
+}
+// A piece of the view that belongs to one field, so it can be switched off.
+function f(field, node) {
+  if (!node) return null;
+  node.dataset.f = field;
+  return node;
+}
+const folder = (cwd) => (cwd ? cwd.split("/").filter(Boolean).pop() ?? cwd : "");
+const STATUS_WORD = { working: "working", waiting: "waiting", done: "done", failed: "failed", idle: "" };
+const dot = (t) => h("span", `dot ${t.st}`);
+
+function when(t) {
+  if (t.st === "idle") return t.age;
+  if (t.st === "done" || t.st === "failed") return `${t.age} ago`;
+  return `for ${t.age}`;
+}
+function branch(t) {
+  if (!t.branch) return null;
+  const n = h("span", "branch nowrap");
+  n.innerHTML = '<svg><use href="#i-branch"/></svg>';
+  n.append(t.branch);
+  return f("branch", n);
+}
+function flags(t) {
+  const out = [];
+  if (t.current) out.push(h("span", "tag here", "here"));
+  if (t.unread) out.push(f("flags", h("span", "tag new", "new")));
+  if (t.muted) out.push(f("flags", h("span", "tag", "muted")));
+  if (t.active && !t.current) out.push(f("active", h("span", "tag", "active")));
+  if (t.exit) out.push(f("exit", h("span", "tag bad", `exit ${t.exit}`)));
+  return out;
+}
+function statusText(t, withAge = true) {
+  const n = h("span", `st ${t.st} nowrap`);
+  if (STATUS_WORD[t.st]) n.append(STATUS_WORD[t.st]);
+  if (withAge) n.append(f("age", h("span", "", (STATUS_WORD[t.st] ? " " : "") + when(t))));
+  return n;
+}
+function paneSummary(p) {
+  if (p.kind === "web") return `${p.title}${p.tabs > 1 ? ` (+${p.tabs - 1} more)` : ""}${p.loading ? ", loading" : ""}`;
+  return p.prog;
+}
+function sessionHead(s) {
+  const head = h("div", "session", s.name);
+  if (s.host) head.append(f("host", h("span", "meta", `on ${s.host}`)));
+  const who = s.clients.length ? `open on ${s.clients.join(" and ")}` : "no one attached";
+  head.append(f("clients", h("span", "meta right", who)));
+  return head;
+}
+// The line under a tab name: its message, or failing that what its panes hold.
+function subline(t) {
+  if (t.msg) {
+    const n = f("msg", h("span", "", t.msg));
+    if (t.app) n.append(f("app", h("span", "", ` · ${t.app}`)));
+    return n;
+  }
+  const page = t.panes.find((p) => p.kind === "web");
+  if (page) return f("web", h("span", "", paneSummary(page)));
+  return null;
+}
+function row(t, cls = "row") {
+  const n = h("div", cls);
+  n.dataset.tab = TABS.indexOf(t);
+  if (TABS.indexOf(t) === selected) n.classList.add("selected");
+  if (t.muted) n.classList.add("muted-tab");
+  return n;
+}
+
+// ---- The five layouts -----------------------------------------------------
+function drawA(list) {
+  for (const s of SESSIONS) {
+    list.append(sessionHead(s));
+    for (const tab of TABS.filter((t) => t.session === s)) {
+      const r = row(tab);
+      const right = h("span", "right", f("prog", h("span", "mono", tab.prog)),
+        tab.cwd ? f("cwd", h("span", "", folder(tab.cwd))) : null, branch(tab),
+        tab.panes.length > 1 ? f("panes", h("span", "", `${tab.panes.length} panes`)) : null,
+        tab.floating ? f("float", h("span", "", `${tab.floating} floating`)) : null);
+      r.append(dot(tab), h("span", "head", h("span", "title", tab.title), ...flags(tab)), right);
+      const sub = subline(tab);
+      const st = statusText(tab);
+      if (sub) r.append(h("span", "sub clip", sub), h("span", "when", st));
+      else right.append(st);
+      list.append(r);
+    }
+  }
+}
+
+function drawB(list) {
+  list.append(h("div", "cols", h("span"), h("span", "", "Tab"), h("span", "", "Status"), f("age", h("span", "", "Since")),
+    f("prog", h("span", "c-prog", "Program")), h("span", "c-where", "Folder"), f("panes", h("span", "c-panes num", "Panes"))));
+  for (const s of SESSIONS) {
+    list.append(sessionHead(s));
+    for (const tab of TABS.filter((t) => t.session === s)) {
+      const r = row(tab);
+      const where = h("span", "c-where clip small dim", tab.cwd ? f("cwd", h("span", "", folder(tab.cwd) + " ")) : null, branch(tab));
+      r.append(h("div", "cells", dot(tab),
+        h("span", "name", h("span", "title", tab.title), ...flags(tab)),
+        h("span", `st ${tab.st} small`, STATUS_WORD[tab.st] || "quiet"),
+        f("age", h("span", "small dim", tab.age)),
+        f("prog", h("span", "c-prog mono clip", tab.prog)),
+        where,
+        f("panes", h("span", "c-panes num small dim", String(tab.panes.length)))));
+      const more = h("div", "more");
+      if (tab.msg) more.append(f("msg", h("div", "", tab.msg, tab.app ? f("app", h("span", "", ` · ${tab.app}`)) : null)));
+      for (const p of tab.panes) {
+        more.append(f(p.kind === "web" ? "web" : "panes", h("div", "p", h("span", "mono", p.kind === "web" ? "web" : p.prog),
+          h("span", "clip", p.kind === "web" ? `${paneSummary(p)} · ${p.url}` : p.cwd))));
+      }
+      if (tab.floating) more.append(f("float", h("div", "", `${tab.floating} floating pane`)));
+      r.append(more);
+      list.append(r);
+    }
+  }
+}
+
+function drawC(list) {
+  const left = h("div");
+  for (const s of SESSIONS) {
+    const head = h("div", "session", s.name);
+    left.append(head);
+    for (const tab of TABS.filter((t) => t.session === s)) {
+      const r = row(tab);
+      r.append(dot(tab), h("span", "title", tab.title), ...flags(tab).filter((n) => n.dataset.f !== "exit" && n.dataset.f !== "active"),
+        f("age", h("span", "age", tab.age)));
+      left.append(r);
+    }
+  }
+  const t = TABS[selected];
+  const d = h("div", "detail");
+  d.append(h("h2", "", t.title));
+  d.append(h("div", "statusline", h("span", `st ${t.st}`, STATUS_WORD[t.st] || "quiet"), f("age", h("span", "dim", ` ${when(t)}`)),
+    t.app ? f("app", h("span", "dim", ` · reported by ${t.app}`)) : null));
+  if (t.msg) d.append(f("msg", h("p", "msg", t.msg)));
+  else d.append(h("p", "msg"));
+  const kv = h("dl", "kv");
+  const pair = (field, k, v) => { if (v) kv.append(f(field, h("dt", "", k)), f(field, h("dd", "clip", v))); };
+  pair("prog", "Program", h("span", "mono", t.prog));
+  pair("exit", "Last exit", t.exit ? h("span", "st failed", `${t.exit} (failed)`) : t.prog === "zsh" ? "0" : "");
+  pair("cwd", "Folder", t.cwd ? h("span", "mono", t.cwd) : "");
+  if (t.branch) kv.append(f("branch", h("dt", "", "Branch")), f("branch", h("dd", "", branch(t))));
+  pair("host", "Host", t.session.host || "this Mac");
+  pair("clients", "Session", `${t.session.name}, ${t.session.clients.length ? "open on " + t.session.clients.join(" and ") : "no one attached"}`);
+  pair("active", "Lands on", t.active ? "this tab, when you switch to the session" : "");
+  pair("flags", "Flags", [t.unread && "unread", t.muted && "muted"].filter(Boolean).join(", "));
+  d.append(kv);
+  const paneHead = f("panes", h("h3", "", `${t.panes.length} pane${t.panes.length > 1 ? "s" : ""}${t.floating ? ` · ${t.floating} floating` : ""}`));
+  d.append(paneHead);
+  for (const p of t.panes) {
+    d.append(f(p.kind === "web" ? "web" : "panes", h("div", "pane", h("span", "k mono clip", p.kind === "web" ? "web" : p.prog),
+      p.kind === "web"
+        ? h("span", "clip", p.title, h("div", "dim small clip", `${p.url}${p.tabs > 1 ? ` · ${p.tabs} tabs` : ""}${p.loading ? " · loading" : ""}`))
+        : h("span", "mono dim clip", p.cwd))));
+  }
+  list.append(left, d);
+}
+
+function drawD(list) {
+  const groups = [
+    ["Needs you", "waiting", (t) => t.st === "waiting" || t.st === "failed"],
+    ["Working", "working", (t) => t.st === "working"],
+    ["Finished", "done", (t) => t.st === "done"],
+    ["Quiet", "idle", (t) => t.st === "idle"],
+  ];
+  for (const [name, tone, test] of groups) {
+    const tabs = TABS.filter(test);
+    if (!tabs.length) continue;
+    list.append(h("div", `group st ${tone}`, name, h("span", "n", String(tabs.length))));
+    const quiet = tone === "idle";
+    const box = quiet ? h("div", "quiet") : list;
+    for (const tab of tabs) {
+      const r = row(tab, `row ${tab.st}`);
+      const where = h("span", "small dim nowrap", h("span", "tag", tab.session.name), " ",
+        quiet ? f("prog", h("span", "mono", tab.prog)) : null);
+      r.append(h("span", "head", h("span", "title", tab.title), ...flags(tab)),
+        quiet ? where : h("span", "small nowrap", statusText(tab)));
+      if (!quiet) {
+        const sub = h("span", "sub clip", subline(tab) ?? f("prog", h("span", "mono", tab.prog)), " ",
+          h("span", "tag", tab.session.name), " ",
+          tab.cwd ? f("cwd", h("span", "", folder(tab.cwd) + " ")) : null, branch(tab));
+        r.append(sub);
+      }
+      box.append(r);
+    }
+    if (quiet) list.append(box);
+  }
+}
+
+function drawE(list) {
+  for (const s of SESSIONS) {
+    list.append(sessionHead(s));
+    const grid = h("div", "grid");
+    for (const tab of TABS.filter((t) => t.session === s)) {
+      const c = row(tab, "card");
+      c.append(h("div", "top", dot(tab), h("span", "title", tab.title), ...flags(tab), f("age", h("span", `age st ${tab.st}`, tab.age))));
+      c.append(f("msg", h("div", "msg", tab.msg || "")));
+      const map = f("panes", h("div", "map"));
+      for (const p of tab.panes) {
+        map.append(p.kind === "web"
+          ? h("div", "p web", h("b", "", "web"), f("web", h("span", "", paneSummary(p))))
+          : h("div", "p", f("prog", h("b", "mono", p.prog)), f("cwd", h("span", "", folder(p.cwd)))));
+      }
+      c.append(map);
+      c.append(h("div", "foot", tab.cwd ? f("cwd", h("span", "clip", folder(tab.cwd))) : null, branch(tab),
+        tab.floating ? f("float", h("span", "nowrap", `${tab.floating} floating`)) : null));
+      grid.append(c);
+    }
+    list.append(grid);
+  }
+}
+const DRAW = { a: drawA, b: drawB, c: drawC, d: drawD, e: drawE };
+
+// ---- Page state -----------------------------------------------------------
+let variant = VARIANTS.some((v) => v.id === location.hash.slice(1)) ? location.hash.slice(1) : "a";
+let selected = 1;
+let picture = false;
+const off = new Set(["app", "active"]);
+const style = document.head.appendChild(document.createElement("style"));
+
+function render() {
+  const v = VARIANTS.find((x) => x.id === variant);
+  const list = document.getElementById("list");
+  list.className = `v${variant}`;
+  list.replaceChildren();
+  DRAW[variant](list);
+  document.getElementById("count").textContent = `${TABS.length}/${TABS.length} tabs · ${SESSIONS.length} sessions`;
+  document.getElementById("panel").classList.toggle("picture", picture);
+  document.getElementById("about-title").textContent = v.title;
+  document.getElementById("about-text").textContent = v.text;
+  document.getElementById("about-cost").textContent = v.cost;
+  style.textContent = [...off].map((x) => `#panel [data-f="${x}"] { display: none !important; }`).join("\n");
+  for (const b of document.querySelectorAll("#variants button")) b.classList.toggle("on", b.dataset.id === variant);
+  for (const b of document.querySelectorAll("#fields button")) {
+    // A field this layout has no place for can't be switched on.
+    b.disabled = !list.querySelector(`[data-f="${b.dataset.id}"]`) && !document.querySelector(`#panel [data-f="${b.dataset.id}"]`);
+    b.classList.toggle("on", !off.has(b.dataset.id) && !b.disabled);
+  }
+  for (const b of document.querySelectorAll("#backdrops button")) b.classList.toggle("on", (b.dataset.id === "picture") === picture);
+}
+
+function button(parent, id, label, key, onClick) {
+  const b = document.createElement("button");
+  b.dataset.id = id;
+  if (key) b.append(Object.assign(document.createElement("kbd"), { textContent: key }));
+  b.append(label);
+  b.addEventListener("click", onClick);
+  document.getElementById(parent).append(b);
+}
+VARIANTS.forEach((v, i) => button("variants", v.id, v.name, String(i + 1), () => { variant = v.id; history.replaceState(null, "", `#${v.id}`); render(); }));
+FIELDS.forEach(([id, label]) => button("fields", id, label, "", () => { off.has(id) ? off.delete(id) : off.add(id); render(); }));
+button("backdrops", "green", "Plain green", "", () => { picture = false; render(); });
+button("backdrops", "picture", "Over a picture", "", () => { picture = true; render(); });
+
+// Selection follows the order the rows are drawn in, which D changes.
+function move(step) {
+  const order = [...document.querySelectorAll("#list [data-tab]")].map((n) => Number(n.dataset.tab));
+  const at = order.indexOf(selected);
+  selected = order[(at + step + order.length) % order.length];
+  render();
+}
+window.addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const n = Number(e.key);
+  if (n >= 1 && n <= VARIANTS.length) { variant = VARIANTS[n - 1].id; history.replaceState(null, "", `#${variant}`); render(); }
+  else if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); move(1); }
+  else if (e.key === "k" || e.key === "ArrowUp") { e.preventDefault(); move(-1); }
+});
+document.getElementById("list").addEventListener("click", (e) => {
+  const hit = e.target.closest("[data-tab]");
+  if (hit) { selected = Number(hit.dataset.tab); render(); }
+});
+render();
+</script>
+</body>
+</html>

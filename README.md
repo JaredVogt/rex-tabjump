@@ -121,11 +121,93 @@ Tab (Web)" action is always there, and says so if RexWeb is missing.
 For a background picture, put a file named `background.gif` (or `.png`,
 `.jpg`, `.webp`) in this folder.
 
+## Attention in Rex for Mac
+
+Run `node attention-setup.ts install` after installing Tab Jump to start the
+listener now and at login. To also answer individual Claude Code, Codex and Antigravity
+requests from the panel, use the flags below. Install again after updating
+the code to refresh the private copy used by the login service.
+
+```sh
+node attention-setup.ts install --claude --codex --antigravity
+rex config reload
+node attention-setup.ts status
+```
+
+In Codex, open `/hooks` and review the new `PermissionRequest` entry before
+using inline replies. Open a new agent session if it hasn't picked up its
+updated hooks. The [Codex hook review guide](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)
+describes this trust step. No changes to agent permission modes are needed.
+
+A bell or a program reporting blocked, error or done opens a floating
+terminal at the same top-left position as the regular Tab Jump picker.
+It follows the picker's `left` and `top` settings, keeps its own compact
+size, and leaves the keyboard where it was. The queue
+shows the newest event at the bottom with local clock times. Events from
+the tab you are viewing, including its other splits, stay in that tab.
+Visiting the tab clears its notices. Updates from the same pane keep its
+letter and replace the previous notice. The listener starts with new
+events and doesn't replay old completions.
+
+Click a row or press **Cmd+O** and the letter beside a tab to jump to its
+session, tab and reporting pane. Without the panel, Cmd+O still opens
+the usual all-tabs picker. Cmd+J still opens the web picker.
+
+| In Attention | Action |
+|---|---|
+| Yellow letter by a tab | Jump to the pane that reported it |
+| Letter by a reply | Send that one reply and return focus |
+| Up / Down, Return | Select and open a row |
+| `/` and two letters | Find a tab or session, then choose its hint if needed |
+| `9` | Return to the previous local tab |
+| Escape | Clear a search or give the keyboard back |
+| Backspace | Dismiss the selected alert |
+| `x` or the close button | Dismiss the queue and release any waiting hooks |
+
+### How replies work
+
+A bell or [Rex program status](https://www.superlogical.com/rex/docs/build/program-status)
+can only open a tab. Only an agent hook waiting for a specific answer can
+show reply keys. A short Bash request shows the command and directory,
+with `y` to allow it once and `n` to deny. Simultaneous requests get their
+own letters. Claude Code also supports simple two-choice questions. The
+listener never pastes keystrokes into the agent. If a request expires
+(30 seconds), is dismissed, cannot be matched safely or needs more space
+for review, use the original agent prompt. Opening its tab releases the
+hook immediately. A long or complex command may have no reply buttons.
+
+[Claude Code](https://code.claude.com/docs/en/hooks) and
+[Codex](https://learn.chatgpt.com/docs/hooks) support request-specific
+decisions. For shared Codex processes the listener checks the conversation
+ID against the foreground program's Rex resume record. Ambiguous matches
+fall back to the original prompt. Antigravity also reports status and
+bell events. Its [PreToolUse hook](https://antigravity.google/docs/hooks/)
+can offer a one-time choice before a foreground command explicitly asking
+to run outside its sandbox. The shown command requires a user response
+before the hook returns a decision. Otherwise Antigravity applies its usual
+policy. Other Antigravity prompts open in their original tabs. The global
+hook lives in `~/.gemini/config/hooks.json` and requires a verified Rex
+terminal and Antigravity process to show a reply.
+
+Attention watches sessions on the local Rex server. It uses the Mac app's
+last-focused session preference and the session's active tab. With several
+Mac windows the most recently focused one is the destination. Remote
+Control in Rex is required for switching sessions. Like any floating Rex
+pane, alerts and commands are visible to clients viewing that session.
+
+The installer creates a per-user LaunchAgent called
+`local.rex-tabjump.attention`. The listener, settings backups and private
+socket live in `~/.local/state/rex-tabjump/attention/`. Use
+`node attention-setup.ts uninstall` to stop it and remove its login item
+and hook entries. It leaves the regular tab picker and settings backups
+in place.
+
+
 ## Development
 
 ```sh
 pnpm install
-pnpm test        # the selection logic, in hop.test.ts
+pnpm test        # tab selection, attention and reply tests
 pnpm typecheck
 ```
 

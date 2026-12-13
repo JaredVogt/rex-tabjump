@@ -3,8 +3,10 @@
 // jumps to one.
 
 import { execFile, spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
+import { tabKey, type History } from "./hop.ts";
 
 // Label letters. j and k are left out: they move the selection.
 export const ALPHABET = "asdfghlqwertyuiopzxcvbnm";
@@ -40,6 +42,29 @@ function rememberLocal(sessionId: string): void {
     writeFileSync(LAST_LOCAL, `${sessionId}\n`);
   } catch {
     // Only a convenience: without it init.lua picks a session itself.
+  }
+}
+
+// The panel's last jump, for 9 to go back: see History in hop.ts.
+const LAST_JUMP = join(dirname(LAST_LOCAL), "last-jump.json");
+
+export function readHistory(): History {
+  try {
+    const found = obj(JSON.parse(readFileSync(LAST_JUMP, "utf8")));
+    return { from: str(found.from), to: str(found.to) };
+  } catch {
+    return { from: "", to: "" };
+  }
+}
+
+type Destination = Pick<Tab, "host" | "sessionId" | "windowId">;
+function rememberJump(from: Destination | undefined, to: Destination & { current: boolean }): void {
+  if (to.current) return; // staying put changes nothing
+  try {
+    mkdirSync(dirname(LAST_JUMP), { recursive: true });
+    writeFileSync(LAST_JUMP, JSON.stringify({ from: from === undefined ? "" : tabKey(from), to: tabKey(to) }) + "\n");
+  } catch {
+    // Only a convenience: without it 9 has nowhere to go.
   }
 }
 
@@ -436,6 +461,15 @@ export async function appDo(...args: string[]): Promise<void> {
     // let Rex pick the app.
     await rex(["do", ...args]);
   }
+}
+
+// Attention uses the pane that reported the event, even when another split
+// was last focused. Keep the regular picker's "9" history in sync.
+export async function jumpToPane(client: string, from: Destination, target: Destination, block: string): Promise<void> {
+  await rex(["-C", client, "do", "session.select", `session_id=${target.sessionId}`, `window_id=${target.windowId}`]);
+  rememberLocal(target.sessionId);
+  rememberJump(from, { ...target, current: false });
+  await rex(["block", "focus", "-s", target.sessionId, block]);
 }
 
 export async function jump(tab: Tab): Promise<void> {

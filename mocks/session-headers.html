@@ -1,0 +1,302 @@
+<!-- zmock: Jump to tab panel, session headings that stay louder than the highlighted tab rows, and a clearer host label for sessions on other machines · 2026-11-26 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jump to tab · session headings</title>
+<link rel="stylesheet" href="mock-header.css">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: #0f172a; color: #e2e8f0; font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+
+  /* ---- Mock controls (gallery chrome, not part of the design) ---------- */
+  .controls { padding: 14px 26px 0; display: grid; gap: 8px; }
+  .controls .line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .controls .label { color: #94a3b8; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; width: 84px; flex: none; }
+  .controls button {
+    font: inherit; color: #cbd5e1; background: #1e293b; border: 1px solid #334155;
+    border-radius: 6px; padding: 4px 9px; cursor: pointer;
+  }
+  .controls button:hover { border-color: #64748b; }
+  .controls button.on { background: #e2e8f0; color: #0f172a; border-color: #e2e8f0; font-weight: 600; }
+  .about { padding: 12px 26px 0; max-width: 900px; color: #cbd5e1; min-height: 54px; }
+  .about h2 { margin: 0 0 2px; font-size: 15px; color: white; }
+  .about p { margin: 0; }
+  .stage { padding: 14px 26px 40px; }
+  @media (max-width: 560px) { .controls, .about, .stage { padding-left: 14px; padding-right: 14px; } .controls .label { width: 100%; } }
+
+  /* ---- The panel: tokens copied from panel.html on 2026-11-26 ---------- */
+  .panel {
+    --bg: #0b2e1a;
+    --fg: #e4f1e8;
+    --dim: #8fb09c;
+    --session: #8cdcaa;
+    --selected: #1f5a37;
+    --box: rgba(255, 255, 255, 0.06);
+    --working: #f2c94c;
+    --waiting: #d79bf0;
+    --error: #ff8a80;
+    --done: #8cdcaa;
+    --line: rgba(255, 255, 255, 0.14);
+    --tint: rgba(6, 8, 18, 0.58);
+    --band-fg: #0b2e1a;
+    position: relative;
+    max-width: 900px;
+    background: var(--bg);
+    color: var(--fg);
+    font: 19px/1.35 -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif;
+    padding: 14px 10px 14px;
+    border-radius: 10px;
+    overflow: hidden;
+    cursor: default;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .panel.has-bg {
+    --dim: #c9cfdd;
+    --session: #ffffff;
+    --selected: rgba(255, 255, 255, 0.2);
+    --box: rgba(0, 0, 0, 0.35);
+    --done: #a8e6bf;
+    --band-fg: #10131c;
+    background: #000 url("panel-bg.gif") center / cover no-repeat;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  }
+  .panel.has-bg::before { content: ""; position: absolute; inset: 0; background: var(--tint); pointer-events: none; }
+  .panel.has-bg > * { position: relative; }
+  .panel header { display: flex; justify-content: space-between; align-items: baseline; padding: 0 8px; }
+  .panel header h1 { font-size: 19px; font-weight: 600; margin: 0; }
+  .panel #count { color: var(--dim); font-size: 16px; }
+
+  .session {
+    display: flex; align-items: baseline; gap: 10px;
+    font-size: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+    padding: 12px 8px 4px; white-space: pre; color: var(--session);
+  }
+  .session .meta { color: var(--dim); font-weight: 400; letter-spacing: 0; text-transform: none; margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .session .fill { display: none; }
+  .session .host {
+    display: inline-flex; align-items: center; gap: 5px;
+    font: 600 13px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0; text-transform: none; text-shadow: none;
+    color: #10131c; background: #ffc56b; border-radius: 4px; padding: 3px 6px; align-self: center;
+  }
+  .session .host svg { width: 12px; height: 12px; }
+
+  .row {
+    display: grid; grid-template-columns: 8px minmax(40%, 1fr) minmax(0, auto);
+    column-gap: 10px; row-gap: 1px; align-items: center; padding: 5px 8px; border-radius: 7px;
+  }
+  .row.st-done { --tone: var(--done); background: color-mix(in srgb, var(--tone) 28%, transparent); }
+  .row.st-done .when, .row.st-done .right .done { font-weight: 600; }
+  .row.selected { background: var(--selected); }
+  .row.selected .title { font-weight: 600; }
+  .head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .title { white-space: pre; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .right { display: flex; gap: 10px; align-items: baseline; justify-content: flex-end; color: var(--dim); font-size: 16px; white-space: nowrap; overflow: hidden; min-width: 0; }
+  .right > * { flex: none; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  .sub { grid-column: 2; color: var(--dim); font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .when { grid-column: 3; text-align: right; font-size: 16px; white-space: nowrap; }
+  .branch { display: inline-flex; align-items: center; gap: 3px; }
+  .branch svg { width: 13px; height: 13px; flex: none; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; border: 1.5px solid var(--dim); opacity: 0.6; }
+  .dot.done { background: currentColor; border-color: currentColor; opacity: 1; }
+  .done { color: var(--done); }
+  .tag { font-size: 14px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; border: 1px solid var(--line); color: var(--dim); border-radius: 4px; padding: 0 4px; flex: none; }
+  .tag.here { color: var(--session); border-color: var(--session); }
+  @media (max-width: 660px) { .right .cwd, .right .branch { display: none; } }
+
+  /* ==== Proposals: session heading =================================== */
+
+  /* Band: the heading is the brightest solid thing in the list. */
+  .h-band .session {
+    background: var(--session); color: var(--band-fg); text-shadow: none;
+    font-size: 17px; font-weight: 700; align-items: center;
+    padding: 4px 10px; margin: 14px 0 4px; border-radius: 6px;
+  }
+  .h-band .grp:first-child .session { margin-top: 10px; }
+  .h-band .session .meta { color: var(--band-fg); opacity: 0.62; }
+  .h-band .session .host { background: var(--band-fg); color: #ffc56b; }
+
+  /* Rule: a big name, a line that runs to the edge, and tabs set in under it. */
+  .h-rule .session { font-size: 21px; font-weight: 700; letter-spacing: 0.02em; align-items: center; padding: 18px 8px 5px; }
+  .h-rule .grp:first-child .session { padding-top: 12px; }
+  .h-rule .session .fill { display: block; flex: 1; height: 2px; min-width: 20px; background: var(--session); opacity: 0.55; border-radius: 1px; }
+  .h-rule .session .meta { margin-left: 0; font-size: 16px; }
+  .h-rule .rows { margin-left: 12px; padding-left: 8px; border-left: 2px solid color-mix(in srgb, var(--session) 35%, transparent); }
+
+  /* Card: every session is a box, and its name is the box's title bar. */
+  .h-card .grp { margin-top: 10px; border: 1px solid rgba(255, 255, 255, 0.34); border-radius: 10px; overflow: hidden; background: rgba(0, 0, 0, 0.22); }
+  .h-card .session { font-size: 17px; font-weight: 700; align-items: center; padding: 5px 10px; background: rgba(255, 255, 255, 0.2); border-bottom: 1px solid rgba(255, 255, 255, 0.22); }
+  .h-card .rows { padding: 3px; }
+
+  /* ==== Proposals: how loud a tab that wants you is =================== */
+
+  .r-soft .row.st-done:not(.selected) { background: color-mix(in srgb, var(--tone) 12%, transparent); }
+  /* Stripe: no fill at all, just a bar on the left edge and the coloured words. */
+  .r-stripe .row.st-done:not(.selected) { background: none; box-shadow: inset 3px 0 0 var(--tone); border-radius: 3px 7px 7px 3px; }
+</style>
+</head>
+<body>
+<header class="mock-header">
+  <strong>tabjump</strong>
+  <span>Session headings that stay louder than highlighted tabs · four headings × three row strengths, static rows</span>
+  <a href="index.html">Mock gallery</a>
+</header>
+
+<div class="controls">
+  <div class="line" data-axis="h"><span class="label">Heading</span>
+    <button data-v="current">Current</button><button data-v="band">Band</button><button data-v="rule">Rule</button><button data-v="card">Card</button></div>
+  <div class="line" data-axis="r"><span class="label">Tab tint</span>
+    <button data-v="full">Full (current)</button><button data-v="soft">Soft</button><button data-v="stripe">Stripe</button></div>
+  <div class="line" data-axis="host"><span class="label">Host label</span>
+    <button data-v="current">Current</button><button data-v="chip">Host chip</button></div>
+  <div class="line" data-axis="bg"><span class="label">Backdrop</span>
+    <button data-v="picture">Picture</button><button data-v="green">Plain green</button></div>
+</div>
+<div class="about"><h2 id="about-h"></h2><p id="about-p"></p></div>
+
+<div class="stage">
+  <div class="panel" id="panel">
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id="i-branch" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+        <circle cx="3" cy="2.5" r="1.4"/><circle cx="3" cy="9.5" r="1.4"/><circle cx="9" cy="4" r="1.4"/>
+        <path d="M3 4v4M9 5.4c0 2-2.5 1.6-6 2.6"/>
+      </symbol>
+      <symbol id="i-remote" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="1.5" y="2" width="9" height="3.2" rx="1"/><rect x="1.5" y="6.8" width="9" height="3.2" rx="1"/>
+      </symbol>
+    </svg>
+    <header><h1>Jump to tab</h1><span id="count">11/11 tabs · 6 sessions</span></header>
+    <div id="list"></div>
+  </div>
+</div>
+
+<script>
+// The list from the screenshot this mock answers, 2026-11-26.
+const SESSIONS = [
+  { name: "rexweb", app: "Mi5", tabs: [
+    { title: "Review and triage open items", tag: "active", program: "claude", cwd: "rexweb", branch: "fork", status: "done 2d ago" },
+  ] },
+  { name: "waldo", app: "Mi5", tabs: [
+    { title: "Where's Waldo", tag: "active", program: "claude", cwd: "waldo", branch: "main", panes: 2, sub: "Where's Waldo (+2 more)", status: "done 34h ago" },
+    { title: "Server", program: "node", cwd: "scripts", branch: "main" },
+  ] },
+  { name: "rex", app: "Mi5", tabs: [
+    { title: "rex-tabjump", tag: "here", selected: true, program: "claude", cwd: "rex-tabjump", branch: "main", age: "22h" },
+  ] },
+  { name: "telemetry", app: "Mi5", tabs: [
+    { title: "agy", tag: "active", program: "antigravity", cwd: "pp_telemetry", branch: "main", panes: 2, sub: "Opened the interactive HTML audit report ([audit-report.html](file:…", status: "done 23h ago" },
+  ] },
+  { name: "wolffbrain", app: "Mi5", tabs: [
+    { title: "WolffBrain — Multi-Agent Codebase Audit Report", program: "terminal-browser", cwd: "~", panes: 2 },
+    { title: "Rex server install on wolffbrain.exe.xyz", program: "claude", cwd: "wolffbrain", branch: "neonanalysis", status: "done 22h ago" },
+    { title: "jaredvogt@Mi5:~/projects/wolffbrain", tag: "active", program: "zsh", cwd: "wolffbrain", branch: "neonanalysis" },
+  ] },
+  { name: "wolffbrain", host: "wolffbrain", app: "Mi5", tabs: [
+    { title: "exedev@wolffbrain:~/projects/wolffbrain", tag: "active", program: "zsh", cwd: "wolffbrain" },
+  ] },
+];
+
+const ABOUT = {
+  h: {
+    current: ["Current heading", "16px semibold capitals with no backing. A tinted tab row directly underneath is a bigger, brighter shape, so the eye lands on the tab and the session name reads as a caption."],
+    band: ["Band", "The heading becomes a solid bar in the session colour with dark text. It is the only opaque shape in the list, so nothing a tab does can outshine it. Costs about 6px of height per session."],
+    rule: ["Rule", "The name grows to 21px bold, a line runs from it to the edge, and the tabs are set in under a rail. Sessions are told apart by size and indent rather than by fill, so it stays calm with many tabs."],
+    card: ["Card", "Each session is a bordered box with the name as its title bar. Strongest grouping, since you see where a session ends as well as where it starts. Costs the most height and adds the most lines."],
+  },
+  r: {
+    full: "Tabs that want you keep today's 28% fill.",
+    soft: "Tabs that want you drop to a 12% fill: still a visible stripe of colour, no longer the loudest thing.",
+    stripe: "Tabs that want you lose the fill entirely: a 3px bar on the left edge, the filled dot and the bold status carry it.",
+  },
+  host: {
+    current: "Host label as today: the heading says \"wolffbrain @wolffbrain\" and \"open on Mi5\", which reads as if the session lives on Mi5.",
+    chip: "Host label proposed: a session on another machine gets a chip naming that machine, and the right side says which app is showing it.",
+  },
+};
+
+const state = { h: "band", r: "soft", host: "chip", bg: "picture" };
+for (const [k, v] of new URLSearchParams(location.search)) if (k in state) state[k] = v;
+
+function node(tag, className, text) {
+  const n = document.createElement(tag);
+  if (className) n.className = className;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function icon(id) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const u = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  u.setAttribute("href", "#" + id);
+  s.append(u);
+  return s;
+}
+
+function tabRow(tab) {
+  const st = tab.status ? "done" : "quiet";
+  const line = node("div", `row st-${st}${tab.selected ? " selected" : ""}`);
+  const head = node("span", "head");
+  head.append(node("span", "title", tab.title));
+  if (tab.tag) head.append(node("span", tab.tag === "here" ? "tag here" : "tag", tab.tag));
+  const right = node("span", "right");
+  right.append(node("span", "mono", tab.program), node("span", "cwd", tab.cwd));
+  if (tab.branch) {
+    const b = node("span", "branch");
+    b.append(icon("i-branch"), tab.branch);
+    right.append(b);
+  }
+  if (tab.panes) right.append(node("span", "", `${tab.panes} panes`));
+  line.append(node("span", `dot ${st}`), head, right);
+  const status = tab.status ? node("span", "done", tab.status) : tab.age ? node("span", "", tab.age) : null;
+  if (tab.sub) {
+    const when = node("span", "when");
+    if (status) when.append(status);
+    line.append(node("span", "sub", tab.sub), when);
+  } else if (status) right.append(status);
+  return line;
+}
+
+function render() {
+  const panel = document.getElementById("panel");
+  panel.className = `panel h-${state.h} r-${state.r}${state.bg === "picture" ? " has-bg" : ""}`;
+  const list = document.getElementById("list");
+  list.replaceChildren();
+  for (const s of SESSIONS) {
+    const grp = node("div", "grp");
+    const head = node("div", "session");
+    if (state.host === "chip") {
+      head.append(node("span", "", s.name));
+      if (s.host) {
+        const chip = node("span", "host");
+        chip.append(icon("i-remote"), s.host);
+        head.append(chip);
+      }
+      head.append(node("span", "fill"), node("span", "meta", s.host ? `shown in ${s.app}` : `open in ${s.app}`));
+    } else {
+      head.append(node("span", "", s.host ? `${s.name} @${s.host}` : s.name), node("span", "fill"), node("span", "meta", `open on ${s.app}`));
+    }
+    const rows = node("div", "rows");
+    for (const tab of s.tabs) rows.append(tabRow(tab));
+    grp.append(head, rows);
+    list.append(grp);
+  }
+  for (const line of document.querySelectorAll(".controls .line"))
+    for (const b of line.querySelectorAll("button")) b.classList.toggle("on", state[line.dataset.axis] === b.dataset.v);
+  document.getElementById("about-h").textContent = ABOUT.h[state.h][0];
+  document.getElementById("about-p").textContent = `${ABOUT.h[state.h][1]} ${ABOUT.r[state.r]} ${ABOUT.host[state.host]}`;
+  history.replaceState(null, "", "?" + new URLSearchParams(state));
+}
+
+document.querySelector(".controls").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  state[b.parentElement.dataset.axis] = b.dataset.v;
+  render();
+});
+render();
+</script>
+</body>
+</html>

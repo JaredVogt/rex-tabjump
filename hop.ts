@@ -50,6 +50,17 @@ export type State = {
   renaming: Renaming | null; // the name being typed for a tab, if one is
 };
 
+/**
+ * The panel's last jump, as tabKey()s: the tab it left and the one it went
+ * to; "" when unknown. Only jumps made with the panel are in it.
+ */
+export type History = { from: string; to: string };
+
+/** What names a tab across panel openings: its host, session and window. */
+export function tabKey(tab: Pick<Tab, "host" | "sessionId" | "windowId">): string {
+  return `${tab.host}\t${tab.sessionId}\t${tab.windowId}`;
+}
+
 /** A rename under way: the tab, and the name typed for it so far. */
 export type Renaming = { tab: Tab; text: string };
 

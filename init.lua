@@ -108,11 +108,8 @@ local function find_rect(node, id)
   return nil
 end
 
--- How many of the panel's characters fit across the window. Worked out from
--- the pane the panel opens over (its width in characters over its share of
--- the window), then scaled for the panel's bigger font: each font step adds
--- about half a pixel to a character's width.
-local function window_columns(opts, block_id)
+-- Extrapolate the full terminal grid from a pane's share of the window.
+local function window_grid(block_id)
   if block_id == nil then return nil end
   local size = rex.block.call(TERMINAL, "size", { block_id = block_id })
   local view = rex.session.view{}
@@ -120,21 +117,8 @@ local function window_columns(opts, block_id)
   local rect = find_rect(view, block_id)
   if rect == nil or type(rect[3]) ~= "number" or rect[3] <= 0 then return nil end
   local cell = type(size.cell_width_px) == "number" and size.cell_width_px > 0 and size.cell_width_px or 9
-  return (size.columns / rect[3]) * cell / (cell + 0.5 * opts.font_bump)
-end
-
--- The window's width in pixels, worked out from the pane the panel opens
--- over: its width in characters, times a character's width, over its share
--- of the window.
-local function window_pixels(block_id)
-  if block_id == nil then return nil end
-  local size = rex.block.call(TERMINAL, "size", { block_id = block_id })
-  local view = rex.session.view{}
-  if type(size) ~= "table" or type(size.columns) ~= "number" or view == nil then return nil end
-  local rect = find_rect(view, block_id)
-  if rect == nil or type(rect[3]) ~= "number" or rect[3] <= 0 then return nil end
-  local cell = type(size.cell_width_px) == "number" and size.cell_width_px > 0 and size.cell_width_px or 9
-  return size.columns * cell / rect[3]
+  local rows = size.rows and rect[4] and rect[4] > 0 and size.rows / rect[4] or nil
+  return size.columns / rect[3], rows, cell
 end
 
 -- The web panel's width as a fraction of the window. A `web_width` over 1
@@ -143,7 +127,8 @@ end
 local function web_fraction(opts, block_id)
   local want = opts.web_width
   if want > 1 then
-    local total = window_pixels(block_id)
+    local columns, _, cell = window_grid(block_id)
+    local total = columns and columns * cell
     want = (total ~= nil and total > 0) and want / total or 0.42
   end
   return math.min(0.95, want)
@@ -152,13 +137,15 @@ end
 -- Bounds for a panel `columns` characters wide with its left edge at
 -- `left`, pulled back in if it would run off the window's right side.
 local function bounds(opts, block_id)
-  local total = window_columns(opts, block_id)
+  local columns, rows, cell = window_grid(block_id)
+  -- Each font bump adds about half a pixel to a character's width.
+  local total = columns and columns * cell / (cell + 0.5 * opts.font_bump)
   local w = 0.4
   if total ~= nil and total > 0 then
     w = math.min(0.95, (opts.columns + 2) / total)
   end
   local x = math.max(0, math.min(opts.left, 1 - w))
-  return { x, opts.top, w, opts.height }
+  return { x, opts.top, w, opts.height }, columns, rows
 end
 
 -- Runs the rex command on this machine and returns what it printed as a
@@ -233,6 +220,34 @@ local function open_layer(rex_bin, ctx, layer)
   return nil
 end
 
+-- Only route the shortcut to an actual listener-owned pane in this tab.
+-- A session can contain several tabs and unrelated floating layers.
+local function focus_attention(ctx)
+  if ctx.server ~= nil then return false end
+  local file = io.open(HOME .. "/.local/state/rex-tabjump/attention/panel", "r")
+  if not file then return false end
+  local id = file:read("*l")
+  file:close()
+  if not id or id == "" then return false end
+  local view = rex.session.view{}
+  if not view then return false end
+  for _, win in ipairs(view.windows or {}) do
+    if win.window_id == view.active_window_id then
+      for _, layer in ipairs(win.layers or {}) do
+        if layer.kind ~= "tiled" and not layer.minimized then
+          for _, block in ipairs(layer.blocks or {}) do
+            if block.block_id == id then
+              local _, err = rex.session.focus_block{ block_id = id }
+              return err == nil
+            end
+          end
+        end
+      end
+    end
+  end
+  return false
+end
+
 function M.setup(opts)
   opts = opts or {}
   -- A shortcut you asked for is bound as asked; the default one only when
@@ -253,12 +268,30 @@ function M.setup(opts)
   local has_rexweb = exists(WEB_PANE)
 
   rex.action{
+    name = "tabjump_attention",
+    title = "Focus Tab Jump Attention",
+    category = "Navigation",
+    args = { measure = "boolean?" },
+    run = function(ctx, args)
+      -- Let the listener use the picker's actual origin, including the
+      -- horizontal adjustment made for a narrow window. Never take focus
+      -- when measuring, even if another alert has just arrived.
+      if args and args.measure then
+        local box, columns, rows = bounds(opts, ctx.block_id)
+        return { left = box[1], top = box[2], columns = columns, rows = rows }
+      end
+      focus_attention(ctx)
+    end,
+  }
+
+  rex.action{
     name = "tabjump_open",
     title = "Jump to Tab",
     description = "List every tab in every session and jump to one: type two characters of its name, then the hint.",
     category = "Navigation",
     keywords = "tab session jump switch go easymotion hop hint navigate",
     run = function(ctx)
+      if focus_attention(ctx) then return end
       local err = open_layer(REX, ctx, {
         bounds = bounds(opts, ctx.block_id),
         focus = true,

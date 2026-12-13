@@ -1,0 +1,21 @@
+/* Shared navigation for every mock. Kept in normal flow above page controls. */
+.mock-header {
+  box-sizing: border-box;
+  padding: 17px 26px;
+  background: #1e293b;
+  color: white;
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+.mock-header strong { font-size: 22px; letter-spacing: -.6px; }
+.mock-header span { font-size: 13px; color: #cbd5e1; }
+.mock-header a { margin-left: auto; color: #cbd5e1; font-size: 12px; white-space: nowrap; }
+.mock-header a:hover { color: white; }
+.mock-header a:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+@media (max-width: 560px) {
+  .mock-header { padding: 14px; display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; }
+  .mock-header span { grid-column: 1 / -1; grid-row: 2; }
+  .mock-header a { grid-column: 2; grid-row: 1; }
+}

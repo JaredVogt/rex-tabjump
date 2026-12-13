@@ -1,0 +1,474 @@
+<!-- zmock: Jump to tab panel, two-line rows with a sessions / status switch and status bubbles as hint targets · 2026-11-24 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jump to tab · two lines with status switch</title>
+<link rel="stylesheet" href="mock-header.css">
+<style>
+  /* Nothing on this page animates: a page in a Rex pane should only paint
+     when something changes. */
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: #0f172a; color: #e2e8f0; font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+
+  /* ---- Mock controls (gallery chrome, not part of the design) ---------- */
+  .controls { padding: 14px 26px 0; display: grid; gap: 10px; }
+  .controls .line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .controls .label { color: #94a3b8; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; width: 62px; flex: none; }
+  .controls button {
+    font: inherit; color: #cbd5e1; background: #1e293b; border: 1px solid #334155;
+    border-radius: 6px; padding: 4px 9px; cursor: pointer;
+  }
+  .controls button:hover { border-color: #64748b; }
+  .controls button.on { background: #e2e8f0; color: #0f172a; border-color: #e2e8f0; font-weight: 600; }
+  .about { padding: 12px 26px 0; max-width: 900px; color: #cbd5e1; }
+  .about h2 { margin: 0 0 2px; font-size: 15px; color: white; }
+  .about p { margin: 0 0 3px; }
+  .about kbd { font: 600 12px ui-monospace, "SF Mono", Menlo, monospace; color: white; background: #334155; border-radius: 4px; padding: 0 4px; }
+  .stage { padding: 14px 26px 40px; }
+  @media (max-width: 560px) { .controls, .about, .stage { padding-left: 14px; padding-right: 14px; } .controls .label { width: 100%; } }
+
+  /* ---- The panel: tokens copied from tabjump/panel.html ---------------- */
+  .panel {
+    --bg: #0b2e1a;
+    --fg: #e4f1e8;
+    --dim: #8fb09c;
+    --session: #8cdcaa;
+    --selected: #1f5a37;
+    --chip-bg: #f2c94c;
+    --chip-fg: #14210f;
+    --box: rgba(255, 255, 255, 0.06);
+    --line: rgba(255, 255, 255, 0.09);
+    --working: #f2c94c;
+    --waiting: #d79bf0;
+    --error: #ff8a80;
+    --done: #8cdcaa;
+    max-width: 900px;
+    min-height: 560px;
+    background: var(--bg);
+    color: var(--fg);
+    font: 15px/1.35 -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif;
+    display: flex;
+    flex-direction: column;
+    padding: 14px 10px 10px;
+    border-radius: 10px;
+    cursor: default;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  /* Stands in for the background picture: the same neutral colours the real
+     panel switches to when background.gif is present. */
+  .panel.picture {
+    --dim: #c9cfdd;
+    --session: #ffffff;
+    --selected: rgba(255, 255, 255, 0.2);
+    --box: rgba(0, 0, 0, 0.35);
+    --done: #a8e6bf;
+    background: linear-gradient(160deg, #1a2238 0%, #2a1c3a 45%, #0d1a2c 100%);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  }
+  .panel header { display: flex; justify-content: space-between; align-items: baseline; padding: 0 8px; }
+  .panel header h1 { font-size: 15px; font-weight: 600; margin: 0; }
+  .panel #count { color: var(--dim); font-size: 12px; }
+  #filter {
+    display: flex; align-items: center; gap: 10px; margin: 10px 8px 4px; padding: 6px 10px;
+    border-radius: 7px; background: var(--box); min-height: 34px;
+  }
+  #filter .mode { color: var(--dim); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+  #filter .typed { flex: 1; }
+  #filter .scope { color: var(--dim); font-size: 12px; }
+  #list { flex: 1; }
+  #list.vc { flex: none; }
+  .panel footer { color: var(--dim); font-size: 12px; padding: 8px 8px 0; }
+  .panel kbd { font: inherit; color: var(--fg); }
+
+  /* Shared pieces */
+  .session {
+    display: flex; align-items: baseline; gap: 10px;
+    color: var(--session); font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+    padding: 12px 8px 4px;
+  }
+  .session .meta { color: var(--dim); font-weight: 400; letter-spacing: 0; text-transform: none; }
+  .session .meta.right { margin-left: auto; }
+  .row { border-radius: 7px; padding: 5px 8px; }
+  .row.selected { background: var(--selected); }
+  .row.selected .title { font-weight: 600; }
+  .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .dim { color: var(--dim); }
+  .small { font-size: 12px; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+  .nowrap { white-space: nowrap; }
+  .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .muted-tab { opacity: .55; }
+
+  /* Status mark: filled while something is happening or wants you, hollow
+     when the tab is quiet. */
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; border: 1.5px solid var(--dim); opacity: .6; }
+  .dot.working { background: var(--working); border-color: var(--working); opacity: 1; }
+  .dot.waiting { background: var(--waiting); border-color: var(--waiting); opacity: 1; }
+  .dot.failed { background: var(--error); border-color: var(--error); opacity: 1; }
+  .dot.done { background: var(--done); border-color: var(--done); opacity: 1; }
+  .st.working { color: var(--working); }
+  .st.waiting { color: var(--waiting); }
+  .st.failed { color: var(--error); }
+  .st.done { color: var(--done); }
+  .st.idle { color: var(--dim); }
+  .tag {
+    font-size: 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+    border: 1px solid var(--line); color: var(--dim); border-radius: 4px; padding: 0 4px; flex: none;
+  }
+  .tag.here { color: var(--session); border-color: var(--session); }
+  .tag.new { background: var(--chip-bg); color: var(--chip-fg); border-color: transparent; text-shadow: none; }
+  .tag.bad { color: var(--error); border-color: var(--error); }
+  .branch { display: inline-flex; align-items: center; gap: 3px; }
+  .branch svg { width: 10px; height: 10px; flex: none; }
+
+  /* ---- A: two lines ----------------------------------------------------- */
+  .va .row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 1px; align-items: center; }
+  .va .head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .va .right { display: flex; gap: 10px; align-items: baseline; justify-content: flex-end; color: var(--dim); font-size: 12px; white-space: nowrap; }
+  .va .sub { grid-column: 2; color: var(--dim); font-size: 12px; }
+  .va .when { grid-column: 3; text-align: right; font-size: 12px; white-space: nowrap; }
+
+
+  /* ---- New: the sessions / status switch and the status bubbles -------- */
+  #filter.type { border: 1px solid var(--session); }
+  #filter { border: 1px solid transparent; }
+  #filter.type .mode { color: var(--session); }
+  #filter .typed { font: 600 14px/1.2 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre; }
+  #filter .caret { display: inline-block; width: 2px; height: 1.05em; background: var(--fg); vertical-align: text-bottom; margin-left: 1px; }
+  #filter .scope.on { color: var(--session); font-weight: 600; }
+  #bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 6px 8px 0; }
+  .switch { display: flex; background: var(--box); border-radius: 7px; padding: 2px; }
+  .switch .opt { padding: 3px 10px; border-radius: 5px; font-size: 12px; font-weight: 600; color: var(--dim); }
+  .switch .opt.on { background: var(--selected); color: var(--fg); }
+  .bubbles { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+  .bubble {
+    display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border-radius: 999px;
+    background: var(--box); border: 1px solid transparent; font-size: 12px; font-weight: 600;
+  }
+  .bubble .n { color: var(--dim); font-weight: 400; }
+  .bubble.on { border-color: currentColor; background: var(--selected); }
+  .bubble.none { opacity: .4; }
+  .group { display: flex; align-items: baseline; gap: 8px; padding: 12px 8px 4px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+  .group .n { color: var(--dim); font-weight: 400; }
+  .chip {
+    font: 600 12px/1 ui-monospace, "SF Mono", Menlo, monospace; background: var(--chip-bg); color: var(--chip-fg);
+    border-radius: 4px; padding: 2px 4px; margin-right: 1px; letter-spacing: 0; text-transform: none; text-shadow: none;
+  }
+  .hot .m { color: #ffe08a; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  /* With hints up, everything that isn't a matched word steps back. */
+  .hinting .hot:not(.hit), .hinting .right, .hinting .sub, .hinting .when, .hinting .dot, .hinting .tag, .hinting .n, .hinting .meta { opacity: .35; }
+  .va .right .from { color: var(--session); font-weight: 600; }
+  footer.note { color: var(--fg); }
+</style>
+</head>
+<body>
+<header class="mock-header">
+  <strong>tabjump</strong>
+  <span>Jump to tab · two-line rows, a sessions / status switch, and status bubbles you can hint to · sample data, keys are live</span>
+  <a href="index.html">Mock gallery</a>
+</header>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-branch" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+    <circle cx="3" cy="2.5" r="1.4"/><circle cx="3" cy="9.5" r="1.4"/><circle cx="9" cy="4" r="1.4"/>
+    <path d="M3 4v4M9 5.4c0 2-2.5 1.6-6 2.6"/>
+  </symbol>
+</svg>
+
+<div class="controls">
+  <div class="line" id="fields"><span class="label">Show</span></div>
+  <div class="line" id="backdrops"><span class="label">Backdrop</span></div>
+</div>
+<div class="about">
+  <h2>Two lines per tab, grouped by session or by status</h2>
+  <p>The switch on the left regroups the same rows. Each bubble narrows the list to one status; pick it again to clear. Both are words on the page, so the two-letter hints reach them like any tab.</p>
+  <p>Try it: type <kbd>wa</kbd> then the hint on "waiting", or <kbd>st</kbd> then the hint on "Status". <kbd>Tab</kbd> also flips the grouping. <kbd>Esc</kbd> then <kbd>j</kbd>/<kbd>k</kbd> to move, <kbd>/</kbd> to type again.</p>
+</div>
+
+<div class="stage">
+  <div class="panel va picture" id="panel">
+    <header><h1>Jump to tab</h1><span id="count"></span></header>
+    <div id="filter"></div>
+    <div id="bar"></div>
+    <div id="list"></div>
+    <footer id="footer"></footer>
+  </div>
+</div>
+
+<script>
+// ---- Sample data: every field Rex and rexweb report for a tab -------------
+const term = (prog, cwd) => ({ kind: "term", prog, cwd });
+const web = (title, url, tabs, loading) => ({ kind: "web", prog: "browser", title, url, tabs, loading: !!loading });
+
+const SESSIONS = [
+  { name: "Rexweb", host: "", clients: ["this Mac", "iPhone"], tabs: [
+    { title: "tab info mocks", st: "working", msg: "Drawing five layouts for the jump panel", app: "claude-code", age: "2m", prog: "claude", cwd: "~/.config/rex/tabjump", branch: "", current: true, active: true,
+      panes: [term("claude", "~/.config/rex/tabjump"), web("Jump to tab · tab info options", "file:///…/mocks/tab-info-options.html", 1)] },
+    { title: "console capture", st: "waiting", msg: "Needs your approval to run make install", app: "claude-code", age: "6m", prog: "claude", cwd: "~/projects/rexweb", branch: "feat/console-capture", unread: true,
+      panes: [term("claude", "~/projects/rexweb")] },
+    { title: "cef engine build", st: "idle", msg: "", app: "", age: "14m", prog: "make", cwd: "~/projects/rexweb/chromium", branch: "feat/cef-engine", floating: 1,
+      panes: [term("make", "~/projects/rexweb/chromium"), term("zsh", "~/projects/rexweb")] },
+    { title: "review notes", st: "idle", msg: "", app: "", age: "1h", prog: "nvim", cwd: "~/projects/rexweb", branch: "fork",
+      panes: [term("nvim", "~/projects/rexweb")] },
+  ] },
+  { name: "Waldo", host: "", clients: ["this Mac"], tabs: [
+    { title: "Server", st: "idle", msg: "", app: "", age: "3h", prog: "waldo-server", cwd: "~/projects/waldo", branch: "main", active: true,
+      panes: [term("waldo-server", "~/projects/waldo")] },
+    { title: "game ui", st: "done", msg: "Sprite picker passes all 14 tests", app: "claude-code", age: "20m", prog: "claude", cwd: "~/projects/waldo", branch: "feat/sprite-picker", unread: true,
+      panes: [term("claude", "~/projects/waldo"), web("Where's Waldo", "http://127.0.0.1:4583/", 3)] },
+    { title: "tests", st: "failed", msg: "", app: "", age: "3m", prog: "zsh", exit: 1, cwd: "~/projects/waldo", branch: "feat/sprite-picker",
+      panes: [term("zsh", "~/projects/waldo")] },
+  ] },
+  { name: "wolffbrain", host: "wolffbrain.exe.xyz", clients: [], tabs: [
+    { title: "db migrate", st: "working", msg: "Applying migration 0042 to the staging copy", app: "claude-code", age: "40s", prog: "claude", cwd: "~/wolffbrain", branch: "fix/order-index", active: true,
+      panes: [term("claude", "~/wolffbrain"), term("sqlite3", "~/wolffbrain/data")] },
+    { title: "logs", st: "idle", msg: "", app: "", age: "2d", prog: "tail", cwd: "/var/log/wolffbrain", branch: "", muted: true,
+      panes: [term("tail", "/var/log/wolffbrain")] },
+    { title: "docs", st: "idle", msg: "", app: "", age: "5h", prog: "browser", cwd: "", branch: "",
+      panes: [web("Deploying to exe.dev", "https://exe.dev/docs/deploy", 2, true)] },
+  ] },
+];
+const TABS = SESSIONS.flatMap((s) => s.tabs.map((t) => ({ ...t, session: s })));
+
+
+const FIELDS = [
+  ["msg", "Status message"], ["age", "Since when"], ["app", "Reporting app"], ["prog", "Program"],
+  ["exit", "Exit code"], ["cwd", "Folder"], ["branch", "Git branch"], ["host", "Host"],
+  ["panes", "Panes"], ["float", "Floating panes"], ["web", "Browser page"],
+  ["clients", "Attached devices"], ["active", "Session's active tab"], ["flags", "Unread / muted"],
+];
+// In the order they matter: what wants you first.
+const STATUSES = [["waiting", "waiting"], ["failed", "failed"], ["working", "working"], ["done", "done"], ["idle", "quiet"]];
+// hop's hint keys, as the real panel uses them.
+const HINT_KEYS = "asdghklqwertyuiopzxcvbnmfj";
+
+// ---- Small builders -------------------------------------------------------
+function h(tag, cls, ...kids) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  for (const k of kids) if (k !== null && k !== undefined && k !== "") n.append(k);
+  return n;
+}
+function f(field, node) {
+  if (!node) return null;
+  node.dataset.f = field;
+  return node;
+}
+const folder = (cwd) => (cwd ? cwd.split("/").filter(Boolean).pop() ?? cwd : "");
+const WORD = Object.fromEntries(STATUSES);
+
+function when(t) {
+  if (t.st === "idle") return t.age;
+  if (t.st === "done" || t.st === "failed") return `${t.age} ago`;
+  return `for ${t.age}`;
+}
+function branch(t) {
+  if (!t.branch) return null;
+  const n = h("span", "branch nowrap");
+  n.innerHTML = '<svg><use href="#i-branch"/></svg>';
+  n.append(t.branch);
+  return f("branch", n);
+}
+function flags(t) {
+  const out = [];
+  if (t.current) out.push(h("span", "tag here", "here"));
+  if (t.unread) out.push(f("flags", h("span", "tag new", "new")));
+  if (t.muted) out.push(f("flags", h("span", "tag", "muted")));
+  if (t.active && !t.current) out.push(f("active", h("span", "tag", "active")));
+  if (t.exit) out.push(f("exit", h("span", "tag bad", `exit ${t.exit}`)));
+  return out;
+}
+function statusText(t) {
+  const n = h("span", `st ${t.st} nowrap`);
+  if (t.st !== "idle") n.append(WORD[t.st]);
+  n.append(f("age", h("span", "", (t.st !== "idle" ? " " : "") + when(t))));
+  return n;
+}
+function subline(t) {
+  if (t.msg) {
+    const n = f("msg", h("span", "", t.msg));
+    if (t.app) n.append(f("app", h("span", "", ` · ${t.app}`)));
+    return n;
+  }
+  const page = t.panes.find((p) => p.kind === "web");
+  if (page) return f("web", h("span", "", `${page.title}${page.tabs > 1 ? ` (+${page.tabs - 1} more)` : ""}${page.loading ? ", loading" : ""}`));
+  return null;
+}
+
+// ---- State ----------------------------------------------------------------
+const state = { group: "session", status: "", session: "", mode: "type", typed: "", selected: 1, note: "" };
+let targets = [];  // every word a hint can land on, in drawing order
+let matches = [];  // the targets the two typed letters hit, with their hints
+let picture = true;
+const off = new Set();
+const style = document.head.appendChild(document.createElement("style"));
+
+// A word on the page that a hint can pick.
+function hot(text, act) {
+  const span = h("span", "hot", text);
+  targets.push({ span, text, act });
+  return span;
+}
+function visible() {
+  return TABS.filter((t) => (!state.status || t.st === state.status) && (!state.session || t.session.name === state.session));
+}
+
+function drawRow(tab, withSession) {
+  const index = TABS.indexOf(tab);
+  const r = h("div", "row");
+  r.dataset.tab = index;
+  if (index === state.selected) r.classList.add("selected");
+  if (tab.muted) r.classList.add("muted-tab");
+  const right = h("span", "right", withSession ? h("span", "from", tab.session.name) : null,
+    f("prog", h("span", "mono", tab.prog)),
+    tab.cwd ? f("cwd", h("span", "", folder(tab.cwd))) : null, branch(tab),
+    tab.panes.length > 1 ? f("panes", h("span", "", `${tab.panes.length} panes`)) : null,
+    tab.floating ? f("float", h("span", "", `${tab.floating} floating`)) : null);
+  const title = h("span", "title", hot(tab.title, () => { state.selected = index; state.note = `Would jump to "${tab.title}" in ${tab.session.name}.`; }));
+  r.append(h("span", `dot ${tab.st}`), h("span", "head", title, ...flags(tab)), right);
+  const sub = subline(tab);
+  if (sub) r.append(h("span", "sub clip", sub), h("span", "when", statusText(tab)));
+  else right.append(statusText(tab));
+  return r;
+}
+
+function render() {
+  targets = [];
+  const shown = visible();
+  if (!shown.includes(TABS[state.selected]) && shown.length) state.selected = TABS.indexOf(shown[0]);
+
+  // The switch and the bubbles.
+  const sw = h("div", "switch");
+  for (const [id, label] of [["session", "Sessions"], ["status", "Status"]]) {
+    const opt = h("span", `opt${state.group === id ? " on" : ""}`, hot(label, () => { state.group = id; }));
+    opt.addEventListener("click", () => { state.group = id; render(); });
+    sw.append(opt);
+  }
+  const bubbles = h("div", "bubbles");
+  const inSession = TABS.filter((t) => !state.session || t.session.name === state.session);
+  for (const [st, word] of STATUSES) {
+    const count = inSession.filter((t) => t.st === st).length;
+    const pick = () => { state.status = state.status === st ? "" : st; };
+    const b = h("span", `bubble st ${st}${state.status === st ? " on" : ""}${count ? "" : " none"}`,
+      h("span", `dot ${st}`), count ? hot(word, pick) : word, h("span", "n", String(count)));
+    if (count) b.addEventListener("click", () => { pick(); render(); });
+    bubbles.append(b);
+  }
+  document.getElementById("bar").replaceChildren(sw, bubbles);
+
+  // The list, grouped one way or the other.
+  const list = document.getElementById("list");
+  list.replaceChildren();
+  if (state.group === "session") {
+    for (const s of SESSIONS) {
+      const tabs = shown.filter((t) => t.session === s);
+      if (!tabs.length) continue;
+      const head = h("div", "session", hot(s.name, () => { state.session = state.session === s.name ? "" : s.name; }));
+      if (s.host) head.append(f("host", h("span", "meta", `on ${s.host}`)));
+      head.append(f("clients", h("span", "meta right", s.clients.length ? `open on ${s.clients.join(" and ")}` : "no one attached")));
+      list.append(head);
+      for (const tab of tabs) list.append(drawRow(tab, false));
+    }
+  } else {
+    for (const [st, word] of STATUSES) {
+      const tabs = shown.filter((t) => t.st === st);
+      if (!tabs.length) continue;
+      list.append(h("div", `group st ${st}`, word, h("span", "n", String(tabs.length))));
+      for (const tab of tabs) list.append(drawRow(tab, true));
+    }
+  }
+  if (!shown.length) list.append(h("div", "dim", "No tabs."));
+
+  // Hints: two typed letters label every word that contains them.
+  matches = [];
+  if (state.mode === "type" && state.typed.length === 2) {
+    const q = state.typed.toLowerCase();
+    for (const t of targets) {
+      const at = t.text.toLowerCase().indexOf(q);
+      if (at >= 0 && matches.length < HINT_KEYS.length) matches.push({ ...t, at, hint: HINT_KEYS[matches.length] });
+    }
+    for (const m of matches) {
+      m.span.classList.add("hit");
+      m.span.replaceChildren(m.text.slice(0, m.at), h("span", "chip", m.hint), h("span", "m", m.text.slice(m.at + 1, m.at + 2)), m.text.slice(m.at + 2));
+    }
+  }
+  document.getElementById("panel").classList.toggle("hinting", matches.length > 0);
+  document.getElementById("panel").classList.toggle("picture", picture);
+
+  // The filter line and footer.
+  const typed = h("span", "typed", state.typed);
+  if (state.mode === "type") typed.append(h("span", "caret"));
+  const scope = [state.session, state.status && `${WORD[state.status]} only`].filter(Boolean).join(" · ");
+  const filter = document.getElementById("filter");
+  filter.className = state.mode;
+  filter.replaceChildren(h("span", "mode", state.mode), typed, h("span", scope ? "scope on" : "scope", scope || "All sessions"));
+  document.getElementById("count").textContent = `${shown.length}/${TABS.length} tabs · ${SESSIONS.length} sessions`;
+  const footer = document.getElementById("footer");
+  const noMatch = state.mode === "type" && state.typed.length === 2 && !matches.length;
+  footer.className = state.note ? "note" : "";
+  footer.textContent = state.note || (noMatch ? `Nothing contains "${state.typed}".`
+    : state.mode === "type" ? "type 2 letters, then the hint · tab sessions/status · esc move with j/k"
+    : "j/k move · enter jump · tab sessions/status · / type · esc close");
+
+  style.textContent = [...off].map((x) => `#panel [data-f="${x}"] { display: none !important; }`).join("\n");
+  for (const b of document.querySelectorAll("#fields button")) b.classList.toggle("on", !off.has(b.dataset.id));
+  for (const b of document.querySelectorAll("#backdrops button")) b.classList.toggle("on", (b.dataset.id === "picture") === picture);
+}
+
+function move(step) {
+  const order = [...document.querySelectorAll("#list [data-tab]")].map((n) => Number(n.dataset.tab));
+  if (!order.length) return;
+  const at = order.indexOf(state.selected);
+  state.selected = order[(at + step + order.length) % order.length];
+}
+function jump() {
+  const t = TABS[state.selected];
+  state.note = `Would jump to "${t.title}" in ${t.session.name}.`;
+}
+
+window.addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key;
+  state.note = "";
+  if (k === "Tab") { state.group = state.group === "session" ? "status" : "session"; }
+  else if (k === "ArrowDown") move(1);
+  else if (k === "ArrowUp") move(-1);
+  else if (k === "Enter") jump();
+  else if (k === "Escape") { state.mode = "move"; state.typed = ""; }
+  else if (state.mode === "move") {
+    if (k === "j") move(1);
+    else if (k === "k") move(-1);
+    else if (k === "/") state.mode = "type";
+    else return;
+  } else if (k === "Backspace") state.typed = state.typed.slice(0, -1);
+  else if ([...k].length === 1) {
+    const hit = state.typed.length === 2 ? matches.find((m) => m.hint === k.toLowerCase()) : null;
+    if (hit) { hit.act(); state.typed = ""; }
+    else state.typed = state.typed.length >= 2 ? k : state.typed + k;
+  } else return;
+  e.preventDefault();
+  render();
+});
+document.getElementById("list").addEventListener("click", (e) => {
+  const hitRow = e.target.closest("[data-tab]");
+  if (hitRow) { state.selected = Number(hitRow.dataset.tab); state.note = ""; render(); }
+});
+
+function button(parent, id, label, onClick) {
+  const b = document.createElement("button");
+  b.dataset.id = id;
+  b.textContent = label;
+  b.addEventListener("click", () => { onClick(); b.blur(); });
+  document.getElementById(parent).append(b);
+}
+FIELDS.forEach(([id, label]) => button("fields", id, label, () => { off.has(id) ? off.delete(id) : off.add(id); render(); }));
+button("backdrops", "green", "Plain green", () => { picture = false; render(); });
+button("backdrops", "picture", "Over a picture", () => { picture = true; render(); });
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,673 @@
+<!-- zmock: Tab Jump alerts for bells and agent activity, with simulated replies · 2026-12-12 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tab alerts · Tab Jump</title>
+<link rel="stylesheet" href="mock-header.css">
+<style>
+* { box-sizing: border-box }
+:root { color-scheme: dark; --mono: ui-monospace, "SF Mono", Menlo, monospace; --stroke: rgba(255,255,255,.14) }
+body { margin:0; background:#101722; color:#e2e8f0; font:14px/1.4 -apple-system,"SF Pro Text","Helvetica Neue",sans-serif }
+button,select,input { font:inherit; color:inherit }
+button,select { cursor:pointer; border:0; border-radius:6px; background:transparent }
+button { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:0 }
+button:hover { background:#ffffff12; color:white }
+button:focus-visible,select:focus-visible,a:focus-visible { outline:2px solid #f2c94c; outline-offset:2px }
+svg { flex:none; width:16px; height:16px; vertical-align:middle; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round }
+[hidden] { display:none!important }
+kbd { display:inline-flex; align-items:center; justify-content:center; min-width:19px; height:20px; padding:0 4px; border:1px solid #ffffff35; border-radius:4px; background:#ffffff0c; font:500 12px/1 -apple-system,sans-serif; color:inherit }
+.sr { position:absolute; clip-path:inset(50%); width:1px; height:1px; white-space:nowrap; overflow:hidden }
+main { padding:18px 26px 22px; max-width:1580px; margin:auto }
+.controls,.cluster,.segmented { display:flex; align-items:center; flex-wrap:wrap; gap:7px }
+.controls { gap:10px 16px; margin:0 0 16px; color:#cbd5e1; font-size:13px }
+.caption { color:#98abc3; font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.08em; margin-right:3px }
+.controls button,.controls select { border:1px solid #344458; background:#1e293b; min-height:32px; padding:5px 10px; white-space:nowrap }
+.controls select { max-width:178px; text-overflow:ellipsis }
+.controls button:hover,.controls select:hover { border-color:#889bb4 }
+.controls svg { width:14px; height:14px }
+.segmented { gap:0; background:#0b111d; border-radius:7px; padding:2px; flex-wrap:nowrap }
+.segmented button { border-color:transparent; min-height:28px; background:none; padding:4px 10px }
+.controls [aria-pressed=true] { background:#dce6f3; color:#0e1929; font-weight:600 }
+.options { margin-left:auto }
+.controls #reset { background:none; border-color:transparent }
+.controls #reset:hover { background:#1e293b }
+.note { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:13px 1px 0; color:#a9bbd2; font-size:13px }
+.note strong { color:#dce6f3; font-weight:500 }
+.note svg { margin-right:2px }
+
+/* A local, editable terminal underneath the floating panel. */
+.rex { --panel-width:clamp(390px,36vw,460px); border:1px solid #41464d; background:#0b0d10;
+  border-radius:15px; box-shadow:0 18px 46px #0004; overflow:hidden }
+.titlebar,.traffic,.navtabs,.tab,.titlebar .activity,.path,.statusline,.prompt,.cmdline { display:flex; align-items:center }
+.titlebar { background:linear-gradient(#272b30,#22262b); gap:18px; padding:9px 15px; border-bottom:1px solid #ffffff12; min-height:53px }
+.traffic { gap:8px; padding:0 4px }
+.traffic i { background:#ff605c; width:12px; height:12px; border-radius:50% }
+.traffic i:nth-child(2) { background:#ffbd44 }
+.traffic i:last-child { background:#00ca4e }
+#back { padding:6px; color:#c3c8ce }
+#back:disabled { color:#70777f; cursor:default; background:none }
+#session { font-size:14px; font-weight:600; padding-right:17px; border-right:1px solid var(--stroke); line-height:23px }
+.navtabs { flex:1; gap:5px; min-width:0; overflow-x:auto; scrollbar-width:none }
+.tab { flex:none; gap:8px; padding:7px 13px; font-size:13px; color:#b0b7c1; white-space:nowrap }
+.tab[aria-current=true] { color:white; background:#41464d; box-shadow:inset 0 1px #ffffff0f, 0 1px 2px #0005; font-weight:500 }
+.activity { padding:5px 8px; color:#eff0f2; gap:7px }
+.activity svg { width:18px; height:18px }
+.activity span,.count { border-radius:20px; padding:1px 6px; min-width:20px; text-align:center; font-size:12px; line-height:17px; font-weight:600; background:#ffffff1c }
+.work { position:relative; height:clamp(524px,calc(100dvh - 278px),830px); isolation:isolate }
+.terminal { height:100%; padding:26px 28px 22px; color:#d0d3d9; font:14px/1.6 var(--mono);
+  display:flex; flex-direction:column; gap:18px; min-width:0 }
+.work.show .terminal { padding-right:calc(var(--panel-width) + 48px) }
+.output { flex:1; overflow:auto; scrollbar-width:thin; scrollbar-color:#303439 transparent; overflow-wrap:anywhere }
+.path,.cmdline { flex-wrap:wrap; gap:7px 11px }
+.path { font-size:13px; color:#98a2ad }
+.path b { color:#e5edf4; font-weight:600 }
+.path .branch { display:inline-flex; align-items:center; gap:4px; color:#91b5df }
+.path svg { width:14px; height:14px }
+.output p { margin:18px 0 7px }
+.output .request { display:flex; align-items:flex-start; gap:11px; color:#e8eaf1; margin:0 0 22px }
+.request b,.prompt b { color:#a8e6bf; font-size:20px; line-height:1 }
+.dim { color:#919aa7 }
+.block { margin-left:19px; color:#abb1ba }
+.plus { color:#95d3ab }
+.minus { color:#ef988f }
+.diff { margin:7px 0 0 18px; padding:4px 0 4px 13px; border-left:1px solid #393e47; font-size:.96em; white-space:pre-wrap }
+.diff .plus,.diff .minus { display:inline-block; width:100%; padding:0 5px; background:#7ccc9410 }
+.diff .minus { background:#ff8a800e }
+.ok { color:#8cdcaa }
+.prompt { border-block:1px solid #383c41; padding:13px 3px; gap:10px; align-items:center }
+.prompt input { flex:1; min-width:0; background:transparent; border:none; outline:0; caret-color:#a8e6bf; padding:0 }
+.prompt input::placeholder { color:#88929e }
+.prompt:focus-within { border-color:#648e78 }
+.prompt:focus-within b { color:#8cdcaa }
+.statusline { padding:8px 18px; gap:8px; color:#b1b8c1; font-size:12px; border-top:1px solid #ffffff12; background:#191c20 }
+.statusline svg { width:14px; height:14px }
+#focus { margin-left:auto; display:flex; gap:6px; align-items:center }
+#focus i { background:#8cdcaa; width:7px; height:7px; border-radius:50% }
+#focus.keys i { background:#f2c94c }
+#current { margin-top:18px; border-left:2px solid var(--tone); padding:4px 12px; color:#e5e7ea; overflow-wrap:anywhere }
+#current strong { color:var(--tone) }
+#current p { margin:5px 0 }
+#current button { font:500 13px/1.3 -apple-system,sans-serif; margin:6px 8px 0 0 }
+#current code { padding:2px 0; font-family:var(--mono); display:block }
+#current .open { color:#bac2ce; font-size:13px }
+#current:empty { display:none }
+#current .feedback { margin:0 }
+
+/* Tab Jump panel.html palette and the gallery copy of its optional backdrop. */
+.panel { --bg:#0b2e1a; --fg:#e4f1e8; --dim:#a3c4af; --session:#8cdcaa; --selected:#1f5a37;
+  --chip-bg:#f2c94c; --chip-fg:#14210f; --match:#ffe08a; --box:rgba(255,255,255,.06);
+  --line:rgba(255,255,255,.14); --card-line:rgba(140,220,170,.38); --card-head:rgba(140,220,170,.16);
+  --card-bg:rgba(0,0,0,.16); --tint:rgba(6,8,18,.69);
+  background:var(--bg); color:var(--fg); border-radius:15px; border:1px solid var(--card-line);
+  font:15px/1.35 -apple-system,"SF Pro Text","Helvetica Neue",sans-serif;
+  width:var(--panel-width); position:absolute; right:18px; top:16px; max-height:calc(100% - 32px);
+  display:flex; flex-direction:column; box-shadow:0 16px 42px #0008,inset 0 1px #ffffff0c;
+  overflow:hidden; isolation:isolate }
+.panel.picture { --dim:#c9cfdd; --session:#fff; --selected:#ffffff26; --box:#0005; --card-line:#ffffff42;
+  --card-head:#ffffff20; --card-bg:#07091277; background:#121622; text-shadow:0 1px 2px #0009 }
+.picture::before { position:absolute; content:""; inset:0; background:linear-gradient(var(--tint),var(--tint)),url("panel-bg.gif") center / cover; z-index:-1 }
+.pophead,.popfoot,.source,.rowtop,.reply,.stepper,.keymode { display:flex; align-items:center }
+.pophead { padding:11px 12px 10px 16px; gap:9px; flex:none }
+.pophead h1 { font-size:18px; font-weight:600; letter-spacing:-.3px; margin:0 }
+.pophead > svg { width:18px; height:18px; color:var(--session) }
+.count { color:var(--dim); font-variant-numeric:tabular-nums }
+.spacer { flex:1 }
+.icon { color:var(--dim); width:27px; height:27px; flex:none }
+.icon:hover { background:#ffffff1f; color:white }
+.list { padding:0 10px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#ffffff44 transparent }
+.card { position:relative; background:var(--card-bg); border-radius:10px; border:1px solid var(--card-line); overflow:hidden }
+.card+.card { margin-top:8px }
+.card.selected { border-color:var(--tone); box-shadow:inset 0 0 0 1px var(--tone) }
+.source { display:flex; gap:7px; padding:6px 10px; min-height:32px; background:var(--card-head); color:var(--session); font-weight:600; border-bottom:1px solid var(--line) }
+.source .session { text-transform:uppercase; letter-spacing:.045em; font-size:12px }
+.source .title { font-size:15px; color:var(--fg) }
+.source .chev { width:13px; height:13px; color:var(--dim); opacity:.8 }
+.source .arrow { margin-left:auto; color:var(--dim); width:15px; height:15px }
+.source .title,.source .session { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
+.card .jump { display:block; width:100%; text-align:left; cursor:pointer; border-radius:0; text-shadow:inherit }
+.jump:focus-visible { outline-offset:-3px }
+.jump:hover .arrow { transform:translate(1px,-1px); color:white }
+.jump:hover .title { text-decoration:underline; text-underline-offset:3px }
+.permission,.question { --tone:#d79bf0 }
+.error { --tone:#ff8a80 }
+.done,.approved { --tone:#8cdcaa }
+.picture .done { --tone:#a8e6bf }
+.bell,.working { --tone:#f2c94c }
+.denied { --tone:#c4c9cf }
+.tone { color:var(--tone) }
+.dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--tone); flex:none }
+.row { display:block; padding:10px 12px; background:color-mix(in srgb,var(--tone) 13%,transparent) }
+.rowtop { gap:7px; font-size:14px }
+.rowtop .tone { font-weight:600; display:flex; align-items:center; gap:7px }
+.rowtop .meta { color:var(--dim); margin-left:auto; font-size:12px; white-space:nowrap }
+.message { display:block; color:var(--fg); font-size:14px; margin-top:4px; line-height:1.4 }
+.command { display:block; margin:9px 0 0; border-radius:6px; background:#03070b82; padding:8px 10px; border:1px solid #ffffff1f;
+  color:#f5f4fa; font:13px/1.45 var(--mono); overflow-wrap:anywhere; white-space:pre-wrap }
+.command::before { content:"$ "; color:var(--dim) }
+.cwd { display:block; font:12px/1.3 var(--mono); margin-top:6px; color:var(--dim) }
+.reply { padding:0 12px 11px; gap:8px; background:color-mix(in srgb,var(--tone) 13%,transparent) }
+.act { min-height:31px; font-size:13px; padding:6px 12px; font-weight:600; background:#ffffff0c; border:1px solid #ffffff38; color:#f1eff5 }
+.act:hover { background:#ffffff23 }
+.act.yes { background:#e2b4f6; border-color:transparent; color:#2c113a; text-shadow:none }
+.act.yes:hover { background:#eacafd; color:#251031 }
+.act.yes kbd { border-color:#2c113a50; background:#2c113a0a }
+.reply .open { margin-right:auto; font-size:13px; color:var(--dim); padding:5px 0 }
+.reply .open:hover { text-decoration:underline; background:none; color:white }
+.reply .open svg { width:13px; height:13px }
+.popfoot { flex:none; padding:8px 12px; gap:7px; color:var(--dim); font-size:13px; flex-wrap:wrap }
+.popfoot button { padding:4px }
+.popfoot kbd { color:var(--fg) }
+.stepper { gap:4px; font-variant-numeric:tabular-nums; font-size:13px; color:var(--dim) }
+.keymode { font:13px/1.4 var(--mono); margin:0 10px 9px; border:1px solid var(--session); padding:7px 9px; gap:8px; border-radius:7px; background:var(--box) }
+.keymode small { font:500 11px/1.4 -apple-system,sans-serif; letter-spacing:.06em; color:var(--dim) }
+.hint { font:600 14px/1 var(--mono); color:var(--chip-fg); background:var(--chip-bg); border-radius:4px; padding:2px 4px; text-transform:none; text-shadow:none; margin-right:4px }
+.match { text-decoration:underline; color:var(--match); text-underline-offset:3px }
+#receipt { font-size:13px; color:var(--fg); margin:0 11px 9px; border-radius:6px; padding:7px 10px; background:var(--selected) }
+.empty { padding:14px 10px; text-align:center; color:var(--dim) }
+@media (prefers-reduced-motion:no-preference) {
+  .card.permission .dot,.card.question .dot { animation:pulse 1.5s ease-in-out infinite alternate }
+  @keyframes pulse { from {box-shadow:0 0 0 0 #d79bf000} to {box-shadow:0 0 0 4px #d79bf030} }
+  .new { animation:appear .18s ease-out }
+  @keyframes appear { from { transform:translateY(-5px); opacity:.5 } }
+}
+@media (prefers-reduced-motion:reduce) { .picture::before { background:linear-gradient(135deg,#1f2d40,#29253b,#121622) } }
+</style>
+<style>
+@media (min-width:901px) and (max-width:1150px) {
+  .controls { gap:9px; font-size:12px }
+  .controls button { padding:4px 7px }
+  main { padding:15px }
+  .work { height:max(530px,calc(100dvh - 271px)) }
+}
+@media (min-width:740px) and (max-width:975px) {
+  main { padding:12px }
+  .controls { gap:7px 10px; font-size:12px; margin-bottom:12px }
+  .controls button { padding:5px 7px }
+  .controls .target { flex:1 }
+  .controls .events { order:3; flex-basis:100% }
+  .titlebar { gap:10px; padding:7px 10px }
+  .tab { padding:7px 10px }
+  .rex { --panel-width:clamp(356px,45vw,410px) }
+  .panel { top:12px; right:12px; max-height:calc(100% - 24px) }
+  .terminal { padding:18px 15px; font-size:13px }
+  .work.show .terminal { padding-right:calc(var(--panel-width) + 27px) }
+  .diff { font-size:12px; padding-left:6px; margin-left:10px }
+  .work { height:clamp(566px,calc(100dvh - 318px),790px) }
+  .message { font-size:13px }
+}
+@media (max-width:739px) {
+  main { padding:12px }
+  .controls { margin-bottom:12px; gap:9px }
+  .options { margin-left:0 }
+  .work.show .terminal { padding:17px }
+  .work.show .output,.work.show .path { display:none }
+  .panel { position:relative; width:calc(100% - 20px); top:auto; right:auto; margin:10px auto 0; max-height:none }
+  .work { display:flex; height:auto; min-height:475px; flex-direction:column }
+  .work.show .terminal { order:2; padding:12px 14px; gap:0; height:auto }
+  .work.show .output:has(#current:not(:empty)) { display:block; margin-bottom:10px }
+  .work.show .output > #history { display:none }
+  #current { margin:0 }
+  .work.show { min-height:0 }
+  .titlebar { gap:7px; padding:8px 10px }
+  .tab { padding:6px 9px }
+  .panel { max-width:530px }
+  .terminal { height:500px; padding:17px; font-size:13px }
+}
+@media (max-width:600px) {
+  .traffic,.tab:not([aria-current=true]),.options .caption,.controls .event svg,.note svg { display:none }
+  .controls { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center }
+  .cluster { gap:4px }
+  .controls .events { grid-row:2; grid-column:1/-1; gap:5px }
+  .controls .events button { flex:1; padding:5px 6px }
+  .controls .target { min-width:0; display:flex; flex-wrap:nowrap; gap:1px }
+  .controls .target select { flex:1; min-width:0; width:100%; padding:3px 4px; font-size:13px }
+  .controls .options { grid-column:2; gap:3px }
+  .controls button { font-size:12px; padding:5px 6px }
+  .controls .segmented svg { display:none }
+  .controls #theme { min-width:28px }
+  .controls #reset { font-size:0; width:24px; gap:0; padding:0 }
+  .titlebar { gap:5px; padding:7px; min-height:42px }
+  #session { font-size:13px; padding-right:9px }
+  .tab { padding:5px 7px; max-width:100%; font-size:12px; overflow:hidden }
+  .tab span { white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+  .mock-header span { font-size:12px }
+  .activity { padding:5px; gap:4px }
+  .panel { width:calc(100% - 12px); margin:6px auto 0; border-radius:12px }
+  .pophead { padding:7px 9px 7px 13px }
+  .pophead h1 { font-size:16px }
+  .popfoot { font-size:12px; padding:6px 8px }
+  .list { padding:0 7px }
+  .source { padding:5px 8px; gap:4px }
+  .source .title { font-size:14px }
+  .source .session { font-size:11px }
+  .row { padding:8px 9px }
+  .message,.rowtop { font-size:13px }
+  .rowtop .meta { font-size:11px }
+  .reply { padding:0 9px 9px; gap:6px }
+  .act { min-height:33px; padding:6px 9px; font-size:13px }
+  .command { font-size:12px; padding:7px; margin-top:7px }
+  .cwd { font-size:11px }
+  .note { line-height:1.6; display:block; padding:0 3px }
+  .statusline { padding:7px 12px }
+  .prompt { padding:9px 2px }
+  .controls .caption { font-size:10px }
+  .work.show .terminal { padding:10px }
+}
+@media (max-width:370px) {
+  main { padding:8px 5px }
+  .controls .target .caption,.tab svg,.reply .open svg,.rowtop .agent,.stepper span { display:none }
+  .prompt input { font-size:11px }
+  .controls .events { gap:3px }
+  .controls .events button { padding-inline:3px }
+  .source .session { max-width:35% }
+  .act { padding-inline:7px }
+  .statusline { font-size:11px }
+}
+</style>
+</head>
+<body>
+<header class="mock-header">
+  <strong>tabjump</strong>
+  <span>Tab alerts · All events, replies and tab switches are simulated.</span>
+  <a href="index.html">Mock gallery</a>
+</header>
+<svg width="0" height="0" style="display:none" aria-hidden="true">
+  <symbol id="bell" viewBox="0 0 24 24"><path d="M5 10a7 7 0 1 1 14 0c0 5 2 5 2 7H3c0-2 2-2 2-7ZM10 20a2.5 2.5 0 0 0 4 0"/></symbol>
+  <symbol id="term" viewBox="0 0 24 24"><path d="m5 6 6 6-6 6m8 0h7"/></symbol>
+  <symbol id="branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="3"/><circle cx="6" cy="19" r="3"/><circle cx="18" cy="7" r="3"/><path d="M6 8v8m12-6c0 6-8 2-11 6"/></symbol>
+  <symbol id="permission" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2"/></symbol>
+  <symbol id="question" viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9l-5 4v-4H3V5a1 1 0 0 1 1-1ZM10 9c0-3 5-3 5 0 0 2-3 2-3 3m0 3v-.2"/></symbol>
+  <symbol id="error" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4v-.3"/></symbol>
+  <symbol id="done" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 6-6"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="open" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+  <symbol id="left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="stack" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="11" rx="2"/><path d="M5 19h14"/></symbol>
+  <symbol id="single" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 4v6h6m-6 0a9 9 0 1 1 1 7"/></symbol>
+  <symbol id="picture" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-5 5 5"/></symbol>
+  <symbol id="keys" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></symbol>
+</svg>
+<main>
+  <section class="controls" aria-label="Mock controls">
+    <div class="cluster target">
+      <label class="caption" for="target">Simulate in</label>
+      <select id="target">
+        <option value="other">Another tab</option>
+        <option value="here">Current tab</option>
+      </select>
+    </div>
+    <div class="cluster events" id="events"></div>
+    <div class="cluster options">
+      <div class="segmented" aria-label="Alert layout">
+        <button id="stacked" aria-pressed="true"><svg><use href="#stack"/></svg>Stack</button>
+        <button id="one" aria-pressed="false"><svg><use href="#single"/></svg>Single</button>
+      </div>
+      <button id="theme" title="Use the Tab Jump picture background" aria-label="Picture background" aria-pressed="false"><svg><use href="#picture"/></svg></button>
+      <button id="reset" aria-label="Reset demo" title="Reset demo"><svg><use href="#i-reset"/></svg>Reset</button>
+    </div>
+  </section>
+  <section class="rex" aria-label="Simulated Rex window">
+    <div class="titlebar">
+      <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+      <button id="back" aria-label="Go back to previous tab" title="Previous tab"><svg><use href="#left"/></svg></button>
+      <div id="session"></div>
+      <nav class="navtabs" id="tabs" aria-label="Session tabs"></nav>
+      <button class="activity" id="activity" aria-controls="popup" title="Show or hide alerts"><svg><use href="#bell"/></svg><span id="total"></span></button>
+    </div>
+    <div class="work" id="work">
+      <div class="terminal">
+        <div class="path" id="path"></div>
+        <div class="output" id="output">
+          <div id="history"></div>
+          <div id="current"></div>
+        </div>
+        <label class="prompt"><b>›</b><input id="draft" placeholder="Type a draft here…" aria-label="Terminal draft" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <aside class="panel" id="popup" aria-label="Tab Jump alerts" hidden>
+        <div class="pophead">
+          <svg><use href="#bell"/></svg><h1>Tab Jump</h1><span id="count" class="count"></span>
+          <div class="spacer"></div>
+          <div class="stepper" id="stepper">
+            <button id="prev" aria-label="Previous alert" class="icon"><svg><use href="#left"/></svg></button>
+            <span id="position"></span>
+            <button id="next" aria-label="Next alert" class="icon"><svg><use href="#right"/></svg></button>
+          </div>
+          <button id="hide" class="icon" aria-label="Hide alerts" title="Hide alerts, keep requests pending"><svg><use href="#close"/></svg></button>
+        </div>
+        <div class="keymode" id="keymode" hidden></div>
+        <div id="receipt" role="status" hidden></div>
+        <div class="list" id="list"></div>
+        <div class="popfoot" id="foot"></div>
+      </aside>
+    </div>
+    <div class="statusline"><svg><use href="#term"/></svg><span id="location"></span><span id="focus"></span></div>
+  </section>
+  <div class="note" id="note"></div>
+  <div class="sr" id="announce" aria-live="polite"></div>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const icon = (id, cls='') => `<svg aria-hidden="true" class="${cls}"><use href="#${id}"/></svg>`;
+const hints = 'asdghklqwertyuiopzxcvbnmfj';
+const tabs = [
+  {session:'Storefront', title:'Cart totals', branch:'fix/tax-rounding', agent:'Codex'},
+  {session:'Storefront', title:'Review tests', branch:'feat/apple-pay', agent:'Claude Code'},
+  {session:'Storefront', title:'Dev server', branch:'main', agent:'zsh'},
+  {session:'API', title:'Rebuild index', branch:'feat/order-index', agent:'Codex'},
+  {session:'API', title:'Rate limiter', branch:'fix/request-limit', agent:'Claude Code'},
+  {session:'Infra', title:'Deploy logs', branch:'main', agent:'zsh'},
+  {session:'Infra', title:'Release notes', branch:'release/2.8', agent:'Codex'},
+].map((t,id)=>({...t,id,dir:'~/projects/'+t.session.toLowerCase()}));
+const commands = ['pnpm test cart --update','pnpm test checkout','pnpm dev','pnpm test orders.integration','pnpm test rate-limit','pnpm deploy --dry-run','pnpm docs:build'];
+const reasons = ['update the cart snapshots','run the checkout tests','start the dev server on port 3000','connect to the local test database','run the rate limit tests','check the deployment plan','build the documentation'];
+const results = ['Fixed rounding for discounted items.','All 42 checkout tests passed.','Dev server ready on port 3000.','Order index rebuilt in 2.4s.','All rate limit tests passed.','Staging deploy finished.','Release notes are ready for review.'];
+const questions = ['Round each line item or the total?','Should I keep both payment fixtures?','Use port 3001 instead?','Should I rebuild the index on staging too?','Limit by IP address or account?','Which environment should I check?','Include the changes to the CLI?'];
+const errors = ['One discount test failed.','The checkout snapshot changed.','Port 3000 is already in use.','Could not connect to the test database.','Two retry tests timed out.','The staging build failed.','The docs contain a broken link.'];
+const labels = {permission:'Needs permission',question:'Has a question',bell:'Terminal bell',error:'Error',done:'Done',approved:'Allowed once',denied:'Denied'};
+const controls = {permission:'Permission',question:'Question',bell:'Bell',error:'Error',done:'Done'};
+const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+const base = new URLSearchParams(location.search);
+let single = base.get('layout')==='single', picture = base.get('bg')==='picture';
+let active, previous, drafts, states, queue, shown, keyboard, selected, typed, receipt, timer;
+let order='arrival', serial=0;
+function mockEvent(id,kind,age='now') {
+  const t=tabs[id];
+  const agent = kind==='bell' ? 'zsh' : t.agent==='zsh' ? 'Codex' : t.agent;
+  const text = {permission:`Allow ${agent} to ${reasons[id]}?`, question:questions[id], bell:'', error:errors[id], done:results[id]}[kind];
+  return {id,kind,agent,text,age,token:++serial};
+}
+function reset() {
+  clearTimeout(timer);
+  active=0; previous=null; selected=3; shown=true; keyboard=false; typed=''; receipt=''; order='arrival';
+  queue=[mockEvent(3,'permission'),mockEvent(1,'done','18s'),mockEvent(5,'bell','1m')];
+  states=new Map(queue.map(e=>[e.id,e]));
+  drafts=tabs.map(()=> '');
+  drafts[0]='Apply the same fix to discount codes';
+  $('target').value='other';
+  renderTerminal(); draw();
+}
+function here() { return tabs[active] }
+function focusDraft() { $('draft').focus({preventScroll:true}) }
+function speak(text) { $('announce').textContent=text }
+function renderBar() {
+  const t=here();
+  $('session').textContent=t.session;
+  $('back').disabled=previous===null;
+  $('tabs').innerHTML=tabs.filter(tab=>tab.session===t.session).map(tab=>{
+    const mark=queue.find(e=>e.id===tab.id);
+    return `<button class="tab" data-tab="${tab.id}" aria-current="${tab.id===active}">${mark ? `<i class="dot ${mark.kind}"></i>` : icon('term')}<span>${tab.title}</span></button>`;
+  }).join('');
+  const tab=$('tabs').querySelector('[aria-current=true]');
+  if (tab) $('tabs').scrollLeft=Math.max(0,tab.offsetLeft-$('tabs').offsetLeft-8);
+  $('total').textContent=queue.length;
+  $('activity').setAttribute('aria-expanded',shown);
+  $('activity').setAttribute('aria-label',`${shown?'Hide':'Show'} alerts (${queue.length})`);
+}
+function renderTerminal() {
+  const t=here();
+  $('location').textContent=t.session+' / '+t.title;
+  $('path').innerHTML=`<b>${t.dir}</b><span class="branch">${icon('branch')} ${t.branch}</span>`;
+  $('draft').value=drafts[active];
+  $('history').innerHTML=active===0 ? `
+    <div class="request"><b>›</b>Fix the rounding error in the cart total.</div>
+    <p><span class="ok">●</span> Edited <strong>src/cart/totals.ts</strong> <span class="plus">+1</span> <span class="minus">−1</span></p>
+    <div class="diff"><span class="dim">  46   const tax = getTax(items)</span>
+<span class="minus">− 47   return subtotal + tax</span>
+<span class="plus">+ 47   return toCents(subtotal + tax)</span>
+<span class="dim">  48 }</span></div>
+    <p><span class="ok">●</span> Ran <strong>pnpm test cart</strong></p>
+    <div class="block"><span class="ok">✓</span> totals.test.ts <span class="dim">(12 tests)</span><br><span class="ok">✓</span> tax.test.ts <span class="dim">(8 tests)</span></div>
+    <p><span class="ok">✓</span> All 20 tests passed. <span class="dim">482ms</span></p>
+    <p>The cart now rounds once, after tax is added.</p>` :
+    `<div class="request"><b>›</b>${t.title}</div><div class="dim">${t.agent} · ${t.session}</div>`;
+  renderCurrent();
+  $('output').scrollTop=states.has(active)?$('output').scrollHeight:0;
+}
+function buttons(e,inside=false) {
+  const key=keyboard && selected===e.id && !typed && !inside;
+  return `<button class="act" data-decision="denied" data-token="${e.token}">Deny</button>
+    <button class="act yes" data-decision="approved" data-token="${e.token}">Allow once${key ? ` <kbd>${shortcut} ↵</kbd>`:''}</button>`;
+}
+function renderCurrent() {
+  const e=states.get(active);
+  const box=$('current');
+  box.className=e?.kind || '';
+  if(!e) { box.replaceChildren(); return }
+  box.innerHTML=`<strong>${labels[e.kind]}</strong> <span class="dim">· ${e.agent}</span>
+    ${e.text?`<p>${e.text}</p>`:''}
+    ${e.kind==='permission'?`<code>$ ${commands[e.id]}</code>${buttons(e,true)}`:''}`;
+  $('output').scrollTop=$('output').scrollHeight;
+}
+function ordered() {
+  if(!keyboard || order==='arrival') return queue;
+  const key = e => order==='session' ? tabs[e.id].session : labels[e.kind];
+  return [...queue].sort((a,b)=>key(a).localeCompare(key(b)));
+}
+function matching(list) {
+  return typed.length===2 ? list.filter(e=>{
+    const t=tabs[e.id];
+    return [t.title,t.session].some(s=>s.toLowerCase().includes(typed));
+  }) : [];
+}
+function title(s) {
+  if(typed.length!==2) return s;
+  const i=s.toLowerCase().indexOf(typed);
+  return i===-1?s:s.slice(0,i)+'<span class="match">'+s.slice(i,i+2)+'</span>'+s.slice(i+2);
+}
+function card(e,matches,newToken) {
+  const t=tabs[e.id], permission=e.kind==='permission', hint=matches.indexOf(e);
+  const selectedClass=keyboard && e.id===selected?'selected':'';
+  const hot=hint>-1 ? `<span class="hint">${hints[hint]}</span>`:'';
+  return `<article class="card ${e.kind} ${selectedClass} ${e.token===newToken?'new':''}" data-id="${e.id}">
+    <button class="jump" data-tab="${e.id}" title="Open ${t.session} / ${t.title}">
+      <span class="source">${hot}<span class="session">${title(t.session)}</span>${icon('right','chev')}<span class="title">${title(t.title)}</span>${icon('open','arrow')}</span>
+      <span class="row">
+        <span class="rowtop"><span class="tone">${e.kind==='bell'?icon('bell'):'<i class="dot"></i>'}${labels[e.kind]}</span>
+        <span class="meta"><span class="agent">${e.agent} · </span>${e.age}</span></span>
+        ${e.text?`<span class="message">${e.text}</span>`:''}
+        ${permission?`<code class="command">${commands[e.id]}</code><span class="cwd">${t.dir}</span>`:''}
+      </span>
+    </button>
+    ${permission?`<div class="reply"><button class="open" data-tab="${e.id}">Open tab ${icon('open')}</button>${buttons(e)}</div>`:''}
+  </article>`;
+}
+function draw(newToken) {
+  const list=ordered();
+  if (!list.some(e=>e.id===selected)) selected=list[0]?.id;
+  const matches=matching(list);
+  renderBar();
+  $('popup').hidden=!shown;
+  $('popup').classList.toggle('picture',picture);
+  $('theme').setAttribute('aria-pressed',picture);
+  $('theme').title=picture?'Use the plain green background':'Use the Tab Jump picture background';
+  $('stacked').setAttribute('aria-pressed',!single);
+  $('one').setAttribute('aria-pressed',single);
+  $('work').classList.toggle('show',shown);
+  $('focus').innerHTML='<i></i>'+(keyboard?'Tab Jump keys':'Terminal input');
+  $('focus').className=keyboard?'keys':'';
+  $('count').textContent=list.length;
+  const allHints=matches.length>1;
+  const paging=single && !allHints;
+  $('stepper').hidden=!paging || list.length<2;
+  $('position').textContent=(list.findIndex(e=>e.id===selected)+1)+' / '+list.length;
+  $('keymode').hidden=!keyboard;
+  $('keymode').innerHTML=`<small>TYPE</small>${typed ? typed+'▏' : 'Two letters…'}<span class="spacer"></span><small>${typed.length===2?(matches.length?'PICK A HINT':'NO MATCH'):order.toUpperCase()}</small>`;
+  $('receipt').hidden=!receipt;
+  $('receipt').textContent=receipt;
+  const visible=paging?list.filter(e=>e.id===selected):list;
+  $('list').innerHTML=visible.map(e=>card(e,matches,newToken)).join('') ||
+    '<div class="empty">No alerts from other tabs.</div>';
+  if(keyboard) {
+    const el=$('list').querySelector('.selected');
+    if(el) {
+      const r=el.getBoundingClientRect(), bounds=$('list').getBoundingClientRect();
+      if(r.top<bounds.top || r.bottom>bounds.bottom) $('list').scrollTop+=r.top-bounds.top;
+    }
+  } else if(newToken) $('list').scrollTop=0;
+  $('foot').innerHTML=keyboard?
+    '<span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>↵</kbd> jump</span><span><kbd>Tab</kbd> sort</span><span class="spacer"></span><button data-action="exit"><kbd>Esc</kbd> exit</button>':
+    `<button data-action="keys" title="Enter keyboard mode">${icon('keys')} Use keyboard <kbd>${shortcut} J</kbd></button><span class="spacer"></span>${previous!==null?'<button data-action="back">Last tab ↩</button>':'<span>Click a row to jump</span>'}`;
+  $('note').innerHTML=keyboard?
+    `${icon('keys')}<strong>Tab Jump</strong> Try <kbd>re</kbd> then a yellow hint, <kbd>9</kbd> for the last tab or <kbd>Esc</kbd> to resume typing.`:
+    $('target').value==='here' ?
+    `${icon('term')}<strong>Current tab</strong> Events appear in the terminal. The alert count stays the same.`:
+    `${icon('keys')}<strong>Try it</strong> Type in the terminal, then allow a request. Choose “Current tab” to test a request you're already looking at.`;
+}
+function clearReceipt() { clearTimeout(timer); receipt='' }
+function showReceipt(msg) {
+  clearReceipt(); receipt=msg;
+  timer=setTimeout(()=>{
+    receipt=''; $('receipt').hidden=true;
+    if(!queue.length && !keyboard) { shown=false; draw() }
+  },3200);
+}
+function keyboardOff() { keyboard=false; typed=''; order='arrival' }
+function switchKeys(on) {
+  keyboardOff();
+  if(on) { shown=true; keyboard=true; $('draft').blur() }
+  draw();
+  if(!on) focusDraft();
+}
+function toggle(show) {
+  shown=show; keyboardOff(); clearReceipt(); draw(); focusDraft();
+}
+function jump(id) {
+  if(id===null || id===undefined) return;
+  if(id!==active) {
+    previous=active; active=id;
+    queue=queue.filter(e=>e.id!==id);
+  }
+  clearReceipt(); keyboardOff(); shown=false;
+  renderTerminal(); draw(); focusDraft();
+  speak(`Opened ${here().session}, ${here().title}`);
+}
+function move(delta) {
+  const list=ordered();
+  if(!list.length) return;
+  selected=list[(list.findIndex(e=>e.id===selected)+delta+list.length)%list.length].id;
+  typed=''; draw();
+}
+function decide(token,decision) {
+  // An inline decision belongs to one pending request, never to whichever tab is active.
+  const e=[...states.values()].find(e=>e.token===token && e.kind==='permission');
+  if(!e) return;
+  const allowed=decision==='approved';
+  states.set(e.id,{...e,kind:decision,text:allowed?`Running ${commands[e.id]}…`:'The command was not run.'});
+  queue=queue.filter(item=>item.token!==token);
+  const msg=`${labels[decision]} · ${tabs[e.id].session} / ${tabs[e.id].title}`;
+  if(e.id===active) renderCurrent();
+  else showReceipt(msg);
+  keyboardOff(); draw();
+  if(document.activeElement!==$('draft')) focusDraft();
+  speak(msg);
+}
+function simulate(kind) {
+  let id=$('target').value;
+  if(id==='here') id=active;
+  else if(id==='other') {
+    const preferred={permission:3,question:4,bell:5,done:1,error:2}[kind];
+    const candidates=[preferred,...tabs.map(t=>t.id)].filter(n=>n!==active);
+    id=candidates.find(n=>!queue.some(e=>e.id===n)) ??
+       candidates.find(n=>states.get(n)?.kind!=='permission') ?? preferred;
+    if(id===active) id=candidates[0];
+  } else id=Number(id);
+  const e=mockEvent(id,kind);
+  states.set(id,e);
+  if(id===active) {
+    renderCurrent();
+    speak(`${labels[kind]} in current tab. No extra alert.`);
+    return;
+  }
+  clearReceipt();
+  const old=queue.findIndex(entry=>entry.id===id);
+  if(old!==-1) queue.splice(old,1);
+  if(keyboard) {
+    // Keep the current selection and existing hint order stable while typing.
+    queue.splice(old===-1 ? queue.length : old,0,e);
+    if(selected===id) keyboardOff();
+  } else {
+    queue.unshift(e); selected=id;
+  }
+  shown=true;
+  draw(e.token);
+  speak(`${labels[kind]}, ${tabs[id].session}, ${tabs[id].title}`);
+}
+$('events').innerHTML=Object.entries(controls).map(([kind,label])=>
+  `<button class="event" data-event="${kind}">${icon(kind)}${label}</button>`).join('');
+for (const t of tabs) $('target').add(new Option(t.session+' / '+t.title,String(t.id)));
+$('target').onchange=()=>{ draw(); if(!keyboard) focusDraft() };
+$('draft').oninput=()=>{ drafts[active]=$('draft').value };
+$('draft').onfocus=()=>{ if(keyboard) { keyboardOff(); draw() } };
+// Non-activating mouse interactions leave the terminal's caret and selection intact.
+document.addEventListener('mousedown',ev=>{
+  if(ev.button===0 && ev.target.closest('button')) ev.preventDefault();
+});
+document.addEventListener('click',ev=>{
+  const b=ev.target.closest('button');
+  if(!b) return;
+  if(b.dataset.event) return simulate(b.dataset.event);
+  if(b.dataset.tab!==undefined) return jump(Number(b.dataset.tab));
+  if(b.dataset.decision) return decide(Number(b.dataset.token),b.dataset.decision);
+  switch(b.dataset.action || b.id) {
+    case 'reset': reset(); focusDraft(); return;
+    case 'theme': picture=!picture; break;
+    case 'stacked': single=false; break;
+    case 'one': single=true; break;
+    case 'activity': return toggle(!shown);
+    case 'hide': return toggle(false);
+    case 'back': return jump(previous);
+    case 'next': return move(1);
+    case 'prev': return move(-1);
+    case 'keys': return switchKeys(true);
+    case 'exit': return switchKeys(false);
+    default:return;
+  }
+  draw();
+});
+document.addEventListener('keydown',ev=>{
+  if(ev.isComposing || ev.target.tagName==='SELECT') return;
+  const k=ev.key, mod=ev.metaKey || ev.ctrlKey;
+  if(mod && k.toLowerCase()==='j' && !ev.shiftKey && !ev.altKey) {
+    ev.preventDefault(); if(!ev.repeat) switchKeys(!keyboard); return;
+  }
+  if(!keyboard) return;
+  if(mod && k==='Enter') {
+    ev.preventDefault();
+    const current=queue.find(e=>e.id===selected);
+    if(!ev.repeat && !typed && current?.kind==='permission') decide(current.token,'approved');
+    return;
+  }
+  if((mod && !['n','p'].includes(k)) || ev.altKey) return;
+  ev.preventDefault();
+  if(k==='Escape') { switchKeys(false); return }
+  if(k==='ArrowUp' || (mod && k==='p')) return move(-1);
+  if(k==='ArrowDown' || (mod && k==='n')) return move(1);
+  if(k==='Tab') { order=order==='session'?'status':'session'; typed=''; draw(); return }
+  if(k==='Backspace') { typed=typed.slice(0,-1); draw(); return }
+  if(k==='Enter') { if(typed.length!==2) jump(selected); return }
+  if(k==='9' && !typed) { jump(previous); return }
+  if(!/^[a-z0-9]$/i.test(k) || ev.repeat) return;
+  const list=ordered();
+  if(typed.length===2) {
+    const possible=matching(list);
+    const picked=possible[hints.indexOf(k.toLowerCase())];
+    if(picked) return jump(picked.id);
+    if(possible.length) return;
+    typed='';
+  }
+  typed+=k.toLowerCase();
+  const m=matching(list);
+  if(m.length===1) return jump(m[0].id);
+  if(m.length>1) selected=m[0].id;
+  draw();
+});
+reset();
+if(matchMedia('(pointer:fine)').matches) focusDraft();
+</script>
+</body>
+</html>
