@@ -132,6 +132,16 @@ async function rexJson(args: string[]): Promise<Json> {
   return obj(JSON.parse(await rex(args)));
 }
 
+// Current Rex versions provide REX_BLOCK but may omit REX_SESSION.
+// The block ID also follows a tab moved between sessions.
+export async function panelSession(blockId: string, run = rex): Promise<string> {
+  if (!blockId) throw new Error("Missing Rex panel block ID");
+  const view = obj(JSON.parse(await run(["session", "inspect", blockId, "--json"])));
+  const session = str(view.session_id);
+  if (!session) throw new Error("Cannot locate the panel's Rex session");
+  return session;
+}
+
 export async function blockCall(sessionId: string, blockId: string, method: string): Promise<Json> {
   try {
     return await rexJson(["block", "call", "-s", sessionId, "-b", blockId, method]);
@@ -382,14 +392,16 @@ function hostTabs(host: string, found: Json, web: Map<string, Page>, hostId: str
 }
 
 export async function loadTabs(): Promise<Tab[]> {
-  // Opened from a tab on this machine, the panel's session is where you are.
-  if (RETURN_SESSION === "" && SELF_BLOCK !== "") rememberLocal(process.env.REX_SESSION ?? "");
   const [found, web, who] = await Promise.all([
     listHost(""),
     webPanes(),
     rexJson(["whoami", "--json"]).catch((): Json => ({})),
   ]);
   const perSession = await hostTabs("", found, web, str(who.host_id));
+  if (RETURN_SESSION === "" && SELF_BLOCK) {
+    const current = perSession.flat().find(tab => tab.current);
+    if (current) rememberLocal(current.sessionId);
+  }
 
   // Labels: first letter picks the session, second the tab within it. When
   // that doesn't fit, fall back to plain sequential pairs.

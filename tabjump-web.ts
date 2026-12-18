@@ -9,18 +9,30 @@
 
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, createReadStream, readdirSync } from "node:fs";
+import { appendFileSync, createReadStream, readdirSync, existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
-import { SELF_BLOCK, goBack, jump, loadRemoteTabs, loadTabs, readHistory, rename, type Tab } from "./tabs.ts";
+import { attachAttention } from "./attention-web.ts";
+import {
+  SELF_BLOCK,
+  goBack,
+  jump,
+  loadRemoteTabs,
+  loadTabs,
+  panelSession,
+  readHistory,
+  rename,
+  type Tab,
+} from "./tabs.ts";
 
 process.title = "rex-tabjump-web";
 
 const PANE =
   process.env.TABJUMP_PANE ??
   join(process.env.HOME ?? "", "Applications/RexWeb.app/Contents/Resources/rexweb-pane");
+const isAttention = process.argv[2] === "--attention";
 const PAGE = join(import.meta.dirname, "panel.html");
 
 // The page's background picture, if there is one: a file named background
@@ -32,9 +44,9 @@ const IMAGE_TYPES: Record<string, string> = {
   jpeg: "image/jpeg",
   webp: "image/webp",
 };
-const BACKGROUND = readdirSync(import.meta.dirname).find((name) =>
-  /^background\.(gif|png|jpe?g|webp)$/i.test(name),
-);
+const artwork = process.env.TABJUMP_ART_DIR;
+const imageDir = artwork && existsSync(artwork) ? artwork : import.meta.dirname;
+const BACKGROUND = readdirSync(imageDir).find((name) => /^background\.(gif|png|jpe?g|webp)$/i.test(name));
 const HOP = join(import.meta.dirname, "hop.ts");
 
 // stripTypeScriptTypes is experimental and says so on stderr, which is this
@@ -60,16 +72,30 @@ mark("node running");
 
 // Only a page that was handed this path can reach the server.
 const token = randomBytes(16).toString("hex");
-const tabs = loadTabs(); // started now, so it is ready when the page asks
-void tabs.then(() => mark("tabs read from rex"), () => {});
-// Other hosts take a couple of seconds, so the page asks for their tabs
-// separately and adds them to the list once it is up.
-const remote = loadRemoteTabs().catch((): Tab[] => []);
+const session = panelSession(SELF_BLOCK).catch(() => "");
+// A passive alert must not contact other hosts or collect unrelated tabs.
+// Only fetch them when the person actually opens All tabs.
+let tabs: Promise<Tab[]>;
+let remote: Promise<Tab[]>;
 let arrived: Tab[] = [];
-void remote.then((found) => {
-  arrived = found;
-  mark("tabs read from other hosts");
-});
+function loadPicker() {
+  arrived = [];
+  tabs = loadTabs();
+  void tabs.then(
+    () => mark("tabs read from rex"),
+    () => {},
+  );
+  // Other hosts take a couple of seconds, so the page asks for their tabs
+  // separately and adds them to the list once it is up.
+  remote = loadRemoteTabs().catch((): Tab[] => []);
+  const current = remote;
+  void remote.then((found) => {
+    if (current !== remote) return;
+    arrived = found;
+    mark("tabs read from other hosts");
+  });
+}
+if (!isAttention) loadPicker();
 // The list as the page has it: this machine's tabs, then the others once
 // they have arrived. The page names a tab by its place in it.
 const listed = async (): Promise<Tab[]> => [...(await tabs), ...arrived];
@@ -99,7 +125,10 @@ async function rexweb(route: string, data: object, ms: number): Promise<Record<s
   try {
     const [secret, config] = await Promise.all([
       readFile(join(REXWEB_DIR, "token"), "utf8"),
-      readFile(join(REXWEB_DIR, "config.json"), "utf8").then((text): unknown => JSON.parse(text), () => ({})),
+      readFile(join(REXWEB_DIR, "config.json"), "utf8").then(
+        (text): unknown => JSON.parse(text),
+        () => ({}),
+      ),
     ]);
     const settings = typeof config === "object" && config !== null ? (config as Record<string, unknown>) : {};
     if (settings.engine === "chromium") return null; // the pane holder knows that app
@@ -108,12 +137,20 @@ async function rexweb(route: string, data: object, ms: number): Promise<Record<s
     // anything that looks like a web page calling it.
     const text = await new Promise<string>((resolve, reject) => {
       const req = request(
-        { host: "127.0.0.1", port: apiPort, path: route, method: "POST", timeout: ms,
-          headers: { "content-type": "application/json", "x-rexweb-token": secret.trim() } },
+        {
+          host: "127.0.0.1",
+          port: apiPort,
+          path: route,
+          method: "POST",
+          timeout: ms,
+          headers: { "content-type": "application/json", "x-rexweb-token": secret.trim() },
+        },
         (res) => {
           let out = "";
           res.setEncoding("utf8");
-          res.on("data", (chunk: string) => { out += chunk; });
+          res.on("data", (chunk: string) => {
+            out += chunk;
+          });
           res.on("end", () => resolve(out));
         },
       );
@@ -136,6 +173,7 @@ let closing = false;
 function shutdown(code: number): void {
   if (closing) return;
   closing = true;
+  attention?.stop();
   server.close();
   // Rex comes forward only once the panel is gone, so RexWeb can't take the
   // keyboard back.
@@ -165,8 +203,33 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   const prefix = `/${token}/`;
   const path = (req.url ?? "").split("?")[0];
   if (!path.startsWith(prefix)) return send(res, 404, "text/plain", "not found");
+  if (
+    req.headers.host !== "127.0.0.1:" + port ||
+    (req.method === "POST" &&
+      (req.headers.origin !== "http://127.0.0.1:" + port || req.headers["content-type"] !== "application/json"))
+  ) {
+    return send(res, 403, "text/plain", "invalid origin");
+  }
+  res.setHeader("referrer-policy", "no-referrer");
+  res.setHeader(
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+  );
   const route = `${req.method} ${path.slice(prefix.length)}`;
 
+  if (attention && route === "GET events") return attention.listen(res);
+  if (attention && route === "POST attention") {
+    const accepted = attention.action(await body(req));
+    return send(
+      res,
+      accepted ? 200 : 409,
+      "application/json",
+      accepted ? "{}" : JSON.stringify({ error: "This alert has changed." }),
+    );
+  }
+  if (attention && route === "GET attention-ui.js") {
+    return send(res, 200, "text/javascript", await readFile(join(import.meta.dirname, "attention-ui.js"), "utf8"));
+  }
   mark(`request ${route}`);
   if (route === "POST mark") {
     const input = await body(req);
@@ -174,33 +237,44 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return send(res, 200, "application/json", "{}");
   }
   if (route === "GET ") {
-    return send(res, 200, "text/html; charset=utf-8", await readFile(PAGE, "utf8"));
+    const html = await readFile(PAGE, "utf8");
+    return send(
+      res,
+      200,
+      "text/html; charset=utf-8",
+      attention ? html.replace("<body>", '<body class="attention" data-live>') : html,
+    );
   }
   if (route === "GET background") {
     if (BACKGROUND === undefined) return send(res, 404, "text/plain", "no background");
     const type = IMAGE_TYPES[BACKGROUND.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
     res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
-    createReadStream(join(import.meta.dirname, BACKGROUND)).pipe(res);
+    createReadStream(join(imageDir, BACKGROUND)).pipe(res);
     return;
   }
   if (route === "GET hop.js") {
     return send(res, 200, "text/javascript", await hopJs);
   }
   if (route === "GET tabs") {
+    if (isAttention) loadPicker();
     return send(res, 200, "application/json", JSON.stringify({ tabs: await tabs, history: readHistory() }));
   }
+  if (isAttention && !tabs) return send(res, 409, "application/json", "{}");
   if (route === "GET more") {
     return send(res, 200, "application/json", JSON.stringify({ tabs: await remote }));
   }
   if (route === "POST jump") {
     const input = await body(req);
-    const index =
-      typeof input === "object" && input !== null && "index" in input ? Number(input.index) : -1;
+    const index = typeof input === "object" && input !== null && "index" in input ? Number(input.index) : -1;
     const tab = (await listed())[index];
     if (tab === undefined) return send(res, 400, "application/json", JSON.stringify({ error: "no such tab" }));
     const all = await listed();
-    await jump(tab, all.find((t) => t.current));
+    await jump(
+      tab,
+      all.find((t) => t.current),
+    );
     send(res, 200, "application/json", "{}");
+    if (attention) return attention.picked();
     return shutdown(0);
   }
   if (route === "POST rename") {
@@ -223,6 +297,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   send(res, 404, "text/plain", "not found");
 }
 
+const attention = isAttention
+  ? attachAttention(process.argv[3], process.argv[4], SELF_BLOCK, () => shutdown(0))
+  : null;
 const server = createServer((req, res) => {
   handle(req, res).catch((err: unknown) => {
     const message = err instanceof Error ? err.message : String(err);
@@ -240,21 +317,23 @@ const port = await new Promise<number>((resolve) => {
 const url = `http://127.0.0.1:${port}/${token}/${TIMING === "" ? "" : "?timing"}`;
 
 // Paint this pane the page's colour, so the wait for the web view isn't a flash.
+if (isAttention) process.stdout.write("\x1b[?2004h");
 process.stdout.write("\x1b]11;#0b2e1a\x07\x1b[?25l\x1b[2J\x1b[H");
 
 // Registering with RexWeb directly skips the pane holder's start-up, about a
 // tenth of a second.
-const registered = await rexweb(
-  "/register",
-  { id: SELF_BLOCK, session: process.env.REX_SESSION ?? "", url, focus: FOCUS },
-  1500,
-);
+const sessionId = await session;
+// Never register an empty session. Let the pane holder resolve it if
+// the first lookup raced the creation of the new floating block.
+const registered = sessionId
+  ? await rexweb("/register", { id: SELF_BLOCK, session: sessionId, url, focus: FOCUS }, 1500)
+  : null;
 if (typeof registered?.id === "string") {
   mark("registered with RexWeb");
 } else {
   holder = spawn(PANE, [url], {
     stdio: "inherit",
-    env: { ...process.env, REXWEB_FOCUS: FOCUS ? "true" : "false" },
+    env: { ...process.env, REX_SESSION: sessionId, REXWEB_FOCUS: FOCUS ? "true" : "false" },
   });
   mark("pane holder started");
   holder.on("error", (err) => {

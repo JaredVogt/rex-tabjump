@@ -10,15 +10,15 @@
 -- Options, with their defaults:
 --
 --   require("tabjump").setup{
---     key = "cmd+o",                    -- open the panel; false for no shortcut
+--     key = "cmd+j",                    -- focus Attention or open the picker
+--     prefer_web = true,                -- use RexWeb when installed
 --     node = nil,                       -- the node that runs tabjump.ts (22.18 or later); looked for by default
 --     columns = 84,                     -- the panel's width in characters
 --     left = 0.25,                      -- its left edge, as a fraction of the window's width
 --     top = 0.12,                       -- its top edge, as a fraction of the window's height
 --     height = 0.7,                     -- its height, as a fraction of the window's height
 --     font_bump = 0,                    -- font size steps above your terminal font; 0 for none
---     web_key = "cmd+j",                -- open the web version; false for no shortcut. Unless you
---                                       -- set it yourself, it is bound only when RexWeb is installed
+--     web_key = false,                  -- optional separate shortcut for the web picker
 --     web_width = 900,                  -- the web panel's width in pixels; 1 or less is a fraction
 --                                       -- of the window's width instead
 --     dir = nil,                        -- the folder holding tabjump.ts; found from this file by default
@@ -84,13 +84,14 @@ local function find_rex()
 end
 
 local defaults = {
-  key = "cmd+o",
+  key = "cmd+j",
   columns = 84,
   left = 0.25,
   top = 0.12,
   height = 0.7,
   font_bump = 0,
-  web_key = "cmd+j",
+  web_key = false,
+  prefer_web = true,
   web_width = 900,
   rexweb = HOME .. "/Applications/RexWeb.app",
 }
@@ -118,20 +119,44 @@ local function window_grid(block_id)
   if rect == nil or type(rect[3]) ~= "number" or rect[3] <= 0 then return nil end
   local cell = type(size.cell_width_px) == "number" and size.cell_width_px > 0 and size.cell_width_px or 9
   local rows = size.rows and rect[4] and rect[4] > 0 and size.rows / rect[4] or nil
-  return size.columns / rect[3], rows, cell
+  return size.columns / rect[3], rows, cell, size.cell_height_px
+end
+
+-- Display scale (physical px per CSS pt) learned from WebKit, or inferred from
+-- Rex's physical cell size on Retina displays before WebKit has measured once.
+local function display_scale(cell, cell_height)
+  local state = os.getenv("XDG_STATE_HOME")
+  if state == nil or state == "" then state = HOME .. "/.local/state" end
+  local file = io.open(state .. "/rex-tabjump/display-scale", "r")
+  if file ~= nil then
+    local n = tonumber(file:read("*l"))
+    file:close()
+    if n ~= nil and n >= 1 and n <= 4 then return n end
+  end
+  if cell_height ~= nil and cell_height >= 28 and cell >= 14 then return 2 end
+  return 1
 end
 
 -- The web panel's width as a fraction of the window. A `web_width` over 1
--- is in pixels, so the panel stays the same size on a wider window; if the
--- window can't be measured, it gets the old 0.42.
-local function web_fraction(opts, block_id)
+-- is in CSS points, so the panel stays the same size on a wider window; if
+-- the window can't be measured, it gets the old 0.42.
+local function web_geometry(opts, block_id)
+  local columns, rows, cell, cell_height = window_grid(block_id)
+  local scale = display_scale(cell or 9, cell_height)
+  local raw_width = columns and columns * cell or nil
+  local h_raw = cell_height and cell_height > 0 and cell_height or (20 * scale)
+  local raw_pixels = (rows or 46) * h_raw
   local want = opts.web_width
   if want > 1 then
-    local columns, _, cell = window_grid(block_id)
-    local total = columns and columns * cell
+    local total = raw_width and (raw_width / scale)
     want = (total ~= nil and total > 0) and want / total or 0.42
   end
-  return math.min(0.95, want)
+  local w = math.min(0.95, want)
+  return {
+    left = math.max(0, math.min(opts.left, 1 - w)), want_left = opts.left, top = opts.top,
+    width = w, web_width = opts.web_width, height = opts.height, columns = columns, rows = rows,
+    pixels = raw_pixels / scale, raw_width = raw_width, raw_pixels = raw_pixels
+  }
 end
 
 -- Bounds for a panel `columns` characters wide with its left edge at
@@ -222,12 +247,14 @@ end
 
 -- Only route the shortcut to an actual listener-owned pane in this tab.
 -- A session can contain several tabs and unrelated floating layers.
-local function focus_attention(ctx)
+local function focus_attention(ctx, all_tabs)
   if ctx.server ~= nil then return false end
   local file = io.open(HOME .. "/.local/state/rex-tabjump/attention/panel", "r")
   if not file then return false end
   local id = file:read("*l")
+  local web = file:read("*l") == "web"
   file:close()
+  if all_tabs and not web then return false end
   if not id or id == "" then return false end
   local view = rex.session.view{}
   if not view then return false end
@@ -238,6 +265,13 @@ local function focus_attention(ctx)
           for _, block in ipairs(layer.blocks or {}) do
             if block.block_id == id then
               local _, err = rex.session.focus_block{ block_id = id }
+              -- A private control sequence for this exact live Tab Jump
+              -- block. Never write to the agent under the panel.
+              if not err and web then
+                rex.block.call(TERMINAL, "write", {
+                  block_id = id, data = all_tabs and "\27[91~" or "\27[92~",
+                })
+              end
               return err == nil
             end
           end
@@ -250,9 +284,6 @@ end
 
 function M.setup(opts)
   opts = opts or {}
-  -- A shortcut you asked for is bound as asked; the default one only when
-  -- there is a RexWeb for it to open.
-  local web_key_given = opts.web_key ~= nil
   for k, v in pairs(defaults) do
     if opts[k] == nil then opts[k] = v end
   end
@@ -266,6 +297,7 @@ function M.setup(opts)
   local WEB_PANE = rexweb .. "/Contents/Resources/rexweb-pane"
   local REXWEB_CLI = rexweb .. "/Contents/Resources/rexweb"
   local has_rexweb = exists(WEB_PANE)
+  local graphical = opts.prefer_web and has_rexweb
 
   rex.action{
     name = "tabjump_attention",
@@ -277,6 +309,14 @@ function M.setup(opts)
       -- horizontal adjustment made for a narrow window. Never take focus
       -- when measuring, even if another alert has just arrived.
       if args and args.measure then
+        if graphical then
+          local g = web_geometry(opts, ctx.block_id)
+          g.web = true
+          g.pane = WEB_PANE
+          g.cli = REXWEB_CLI
+          g.art = dir
+          return g
+        end
         local box, columns, rows = bounds(opts, ctx.block_id)
         return { left = box[1], top = box[2], columns = columns, rows = rows }
       end
@@ -284,14 +324,40 @@ function M.setup(opts)
     end,
   }
 
+  local function open_web(ctx)
+    local g = web_geometry(opts, ctx.block_id)
+    local err = open_layer(REX, ctx, {
+      bounds = { g.left, g.top, g.width, g.height },
+      focus = true,
+      layout = {
+        block = {
+          flavor = SHELL,
+          label = "Jump to Tab",
+          options = {
+            command = {
+              "/usr/bin/env",
+              "TABJUMP_CLIENT=" .. ((ctx.origin ~= "cli" and ctx.client_id) or ""),
+              "TABJUMP_PANE=" .. WEB_PANE,
+              "TABJUMP_REXWEB=" .. REXWEB_CLI,
+              opts.node,
+              WEB_SCRIPT,
+            },
+          },
+        },
+      },
+    })
+    if err ~= nil then error("tabjump: couldn't open the web panel: " .. tostring(err), 0) end
+  end
+
   rex.action{
     name = "tabjump_open",
     title = "Jump to Tab",
-    description = "List every tab in every session and jump to one: type two characters of its name, then the hint.",
+    description = "Focus visible alerts or open the picker for all tabs in all sessions.",
     category = "Navigation",
     keywords = "tab session jump switch go easymotion hop hint navigate",
     run = function(ctx)
       if focus_attention(ctx) then return end
+      if graphical then return open_web(ctx) end
       local err = open_layer(REX, ctx, {
         bounds = bounds(opts, ctx.block_id),
         focus = true,
@@ -327,35 +393,14 @@ function M.setup(opts)
       if not exists(WEB_PANE) then
         error("tabjump: the web panel needs RexWeb, and there is none at " .. rexweb .. ". Use Jump to Tab instead.", 0)
       end
-      local w = web_fraction(opts, ctx.block_id)
-      local err = open_layer(REX, ctx, {
-        bounds = { math.max(0, math.min(opts.left, 1 - w)), opts.top, w, opts.height },
-        focus = true,
-        layout = {
-          block = {
-            flavor = SHELL,
-            label = "Jump to Tab",
-            options = {
-              command = {
-                "/usr/bin/env",
-                "TABJUMP_CLIENT=" .. ((ctx.origin ~= "cli" and ctx.client_id) or ""),
-                "TABJUMP_PANE=" .. WEB_PANE,
-                "TABJUMP_REXWEB=" .. REXWEB_CLI,
-                opts.node,
-                WEB_SCRIPT,
-              },
-            },
-          },
-        },
-      })
-      if err ~= nil then error("tabjump: couldn't open the web panel: " .. tostring(err), 0) end
+      if not focus_attention(ctx, true) then open_web(ctx) end
     end,
   }
 
   if opts.key then
     rex.bind(opts.key, "tabjump_open")
   end
-  if opts.web_key and (web_key_given or has_rexweb) then
+  if opts.web_key and opts.web_key ~= opts.key then
     rex.bind(opts.web_key, "tabjump_web_open")
   end
 end

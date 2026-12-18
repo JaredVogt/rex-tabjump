@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 // Synchronous, request-scoped hook adapter. Never send keys to another
 // terminal. A decision goes only to the hook process that asked for it.
+import { execFileSync } from "node:child_process";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { autoModeBehavior, hookAllowed, loadAttentionConfig, type AttentionConfig } from "./attention-config.ts";
 
 export const stateDir = join(homedir(), ".local", "state", "rex-tabjump", "attention");
 export const socketPath = join(stateDir, "listener.sock");
@@ -22,6 +25,443 @@ export type Hook = {
   question?: Question;
 };
 
+const AUTO_PERMISSION_MODES = new Set([
+  "auto",
+  "auto_review",
+  "guardian_subagent",
+  "bypasspermissions",
+  "dontask",
+  "never",
+]);
+const AUTO_REVIEWERS = new Set(["auto_review", "guardian_subagent"]);
+const ANTIGRAVITY_MODES = new Set(["auto", "accept-edits", "plan", "default", "request-review", "turbo"]);
+
+function lowerString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim().toLowerCase() : undefined;
+}
+
+function readJsonFile(path: string): Record<string, unknown> | undefined {
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function stripTomlComment(line: string): string {
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (quote === '"' && ch === "\\") i++;
+      else if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "#") {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+function parseTomlString(raw: string): string | undefined {
+  const s = raw.trim();
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    try {
+      const value = JSON.parse(s);
+      return typeof value === "string" ? value : undefined;
+    } catch {
+      return s.slice(1, -1);
+    }
+  }
+  if (s.startsWith("'") && s.endsWith("'") && s.length >= 2) return s.slice(1, -1);
+  return undefined;
+}
+
+type CodexPolicy = { approvalPolicy?: string; approvalsReviewer?: string };
+
+export function parseCodexToml(text: string): CodexPolicy {
+  let section = "";
+  let profile: string | undefined;
+  const top: CodexPolicy = {};
+  const profiles = new Map<string, CodexPolicy>();
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = stripTomlComment(rawLine).trim();
+    if (!line) continue;
+    if (line.startsWith("[") && line.endsWith("]")) {
+      section = line.startsWith("[[") ? "__array__" : line.slice(1, -1).trim();
+      continue;
+    }
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    const val = line.slice(eq + 1).trim();
+    const parsed = parseTomlString(val);
+    const policyVal = parsed !== undefined ? lowerString(parsed) : val.startsWith("{") ? "granular" : undefined;
+    if (section === "") {
+      if (key === "profile" && parsed) profile = parsed;
+      else if (key === "approval_policy" && policyVal) top.approvalPolicy = policyVal;
+      else if (key === "approvals_reviewer" && parsed) top.approvalsReviewer = lowerString(parsed);
+      continue;
+    }
+    const pm = /^profiles\.([A-Za-z0-9_-]+|"[^"]+"|'[^']+')$/.exec(section);
+    if (!pm) continue;
+    const name = parseTomlString(pm[1]) ?? pm[1];
+    const target = profiles.get(name) ?? {};
+    if (key === "approval_policy" && policyVal) target.approvalPolicy = policyVal;
+    else if (key === "approvals_reviewer" && parsed) target.approvalsReviewer = lowerString(parsed);
+    profiles.set(name, target);
+  }
+  const active = profile ? profiles.get(profile) : undefined;
+  return {
+    approvalPolicy: active?.approvalPolicy ?? top.approvalPolicy,
+    approvalsReviewer: active?.approvalsReviewer ?? top.approvalsReviewer,
+  };
+}
+
+function extractCodexFields(obj: Record<string, unknown>, out: CodexPolicy) {
+  if (out.approvalsReviewer === undefined) {
+    const r = lowerString(obj.approvals_reviewer ?? obj.approvalsReviewer);
+    if (r) out.approvalsReviewer = r;
+  }
+  if (out.approvalPolicy === undefined) {
+    const raw = obj.approval_policy ?? obj.approvalPolicy;
+    const p = lowerString(raw);
+    if (p) out.approvalPolicy = p;
+    else if (raw && typeof raw === "object") out.approvalPolicy = "granular";
+  }
+}
+
+// Scan from EOF in chunks so large rollout logs resolve in O(last turn).
+export function readCodexTranscript(path: string, limit = 8 * 1024 * 1024): CodexPolicy {
+  const out: CodexPolicy = {};
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, "r");
+    let pos = fstatSync(fd).size;
+    let carry: Buffer = Buffer.alloc(0);
+    let scanned = 0;
+    const step = 128 * 1024;
+    const inspectLine = (slice: Buffer) => {
+      if (!slice.length) return false;
+      const line = slice.toString("utf8");
+      if (!line.includes("turn_context") && !line.includes("thread_settings_applied")) return false;
+      let rec: Record<string, unknown>;
+      try {
+        rec = JSON.parse(line);
+      } catch {
+        return false;
+      }
+      if (!rec || typeof rec !== "object") return false;
+      if (rec.type === "turn_context") {
+        const p = rec.payload && typeof rec.payload === "object" ? (rec.payload as Record<string, unknown>) : rec;
+        extractCodexFields(p, out);
+      } else if (rec.type === "event_msg" && rec.payload && typeof rec.payload === "object") {
+        const p = rec.payload as Record<string, unknown>;
+        if (p.type === "thread_settings_applied") {
+          const s = p.thread_settings ?? p.threadSettings ?? p;
+          if (s && typeof s === "object") extractCodexFields(s as Record<string, unknown>, out);
+        }
+      }
+      return out.approvalPolicy === "never" || (out.approvalPolicy !== undefined && out.approvalsReviewer !== undefined);
+    };
+    while (pos > 0 && scanned < limit) {
+      const len = Math.min(step, pos);
+      pos -= len;
+      const buf = Buffer.allocUnsafe(len);
+      const got = readSync(fd, buf, 0, len, pos);
+      if (got <= 0) break;
+      scanned += got;
+      const combined = carry.length ? Buffer.concat([buf.subarray(0, got), carry]) : buf.subarray(0, got);
+      let end = combined.length;
+      const firstNewline = pos > 0 ? combined.indexOf(0x0a) : -1;
+      if (pos > 0 && firstNewline === -1) {
+        carry = combined;
+        continue;
+      }
+      const stop = pos > 0 ? firstNewline + 1 : 0;
+      carry = pos > 0 ? combined.subarray(0, firstNewline) : Buffer.alloc(0);
+      while (end > stop) {
+        const nl = combined.lastIndexOf(0x0a, end - 1);
+        const start = nl >= stop ? nl + 1 : stop;
+        if (inspectLine(combined.subarray(start, end))) return out;
+        end = nl >= stop ? nl : stop;
+      }
+    }
+    if (pos === 0 && carry.length) inspectLine(carry);
+  } catch {
+    return out;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  return out;
+}
+
+function isAutoAntigravitySettings(settings: Record<string, unknown>): boolean {
+  const tool = lowerString(settings.toolPermission);
+  if (tool === "strict") return false;
+  if (tool === "always-proceed" || tool === "auto" || tool === "turbo") return true;
+  const preset = lowerString(settings.permissionPreset) ?? lowerString(settings.permissionMode);
+  if (preset === "auto" || preset === "turbo" || preset === "always-proceed" || preset === "bypasspermissions")
+    return true;
+  const mode = lowerString(settings.agentMode);
+  if (mode === "auto" || mode === "turbo") return true;
+  return settings.autoApprove === true;
+}
+
+function extractInlineJson(text: string): { json?: Record<string, unknown>; end: number } {
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === "\\") i++;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth++;
+    } else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        try {
+          const parsed = JSON.parse(text.slice(0, i + 1));
+          return {
+            json: parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : undefined,
+            end: i + 1,
+          };
+        } catch {
+          return { end: i + 1 };
+        }
+      }
+    }
+  }
+  return { end: text.length };
+}
+
+export function parseAntigravityCli(
+  argsLine: string,
+  cwd?: string,
+): { skipAll?: boolean; mode?: string; settings?: Record<string, unknown> } {
+  const result: { skipAll?: boolean; mode?: string; settings?: Record<string, unknown> } = {};
+  let i = 0;
+  const nextToken = (): string | undefined => {
+    while (i < argsLine.length && /\s/.test(argsLine[i])) i++;
+    if (i >= argsLine.length) return undefined;
+    const start = i;
+    while (i < argsLine.length && !/\s/.test(argsLine[i])) i++;
+    return argsLine.slice(start, i);
+  };
+  const readSettingsArg = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    if (trimmed.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) result.settings = parsed;
+      } catch {
+        // Ignore malformed inline settings.
+      }
+      return;
+    }
+    const target = trimmed.startsWith("/") ? trimmed : cwd ? resolve(cwd, trimmed) : undefined;
+    if (target) {
+      const parsed = readJsonFile(target);
+      if (parsed) result.settings = parsed;
+    }
+  };
+  while (i < argsLine.length) {
+    const tok = nextToken();
+    if (!tok || tok === "--") break;
+    if (tok === "--dangerously-skip-permissions") {
+      result.skipAll = true;
+    } else if (tok.startsWith("--mode=")) {
+      const v = lowerString(tok.slice("--mode=".length));
+      if (v && ANTIGRAVITY_MODES.has(v)) result.mode = v;
+    } else if (tok === "--mode") {
+      const saved = i;
+      const v = lowerString(nextToken());
+      if (v && ANTIGRAVITY_MODES.has(v)) result.mode = v;
+      else i = saved;
+    } else if (tok.startsWith("--settings=")) {
+      const rest = tok.slice("--settings=".length);
+      if (rest.startsWith("{")) {
+        const full = rest + argsLine.slice(i);
+        const { json, end } = extractInlineJson(full);
+        if (json) result.settings = json;
+        i += Math.max(0, end - rest.length);
+      } else {
+        readSettingsArg(rest);
+      }
+    } else if (tok === "--settings") {
+      while (i < argsLine.length && /\s/.test(argsLine[i])) i++;
+      if (argsLine[i] === "{") {
+        const { json, end } = extractInlineJson(argsLine.slice(i));
+        if (json) result.settings = json;
+        i += end;
+      } else {
+        const v = nextToken();
+        if (v) readSettingsArg(v);
+      }
+    }
+  }
+  return result;
+}
+
+function findAntigravityArgs(startPid = process.ppid): string {
+  let pid = startPid;
+  for (let hop = 0; hop < 6 && Number.isSafeInteger(pid) && pid > 1; hop++) {
+    try {
+      const out = execFileSync("/bin/ps", ["-o", "ppid=,comm=", "-p", String(pid)], {
+        encoding: "utf8",
+        timeout: 300,
+      }).trim();
+      const match = /^(\d+)\s+(.+)$/.exec(out);
+      if (!match) return "";
+      const comm = match[2].trim();
+      const name = basename(comm);
+      if (name === "agy" || name === "antigravity") {
+        const args = execFileSync("/bin/ps", ["-o", "args=", "-p", String(pid)], {
+          encoding: "utf8",
+          timeout: 300,
+        }).trim();
+        return args.startsWith(comm) ? args.slice(comm.length).trim() : args.replace(/^\S+\s*/, "");
+      }
+      pid = Number(match[1]);
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+export type AutoOptions = {
+  home?: string;
+  codexHome?: string;
+  antigravitySettings?: string;
+  antigravityArgs?: string | null;
+};
+
+// Detect when the agent's own auto-mode / auto-reviewer will handle the
+// request without prompting, so Tab Jump neither stalls the agent nor shows
+// phantom prompts that vanish before the user opens the tab.
+export function autoHandled(input: unknown, agent: string, options: AutoOptions = {}): boolean {
+  if (!input || typeof input !== "object") return false;
+  const h = input as Record<string, unknown>;
+  const home = options.home ?? homedir();
+  const cwd = typeof h.cwd === "string" && h.cwd.startsWith("/") ? h.cwd : undefined;
+
+  if (agent === "antigravity") {
+    const rawArgs = options.antigravityArgs !== undefined ? (options.antigravityArgs ?? "") : findAntigravityArgs();
+    const cli = parseAntigravityCli(rawArgs, cwd);
+    if (cli.skipAll) return true;
+    const settingsPath = options.antigravitySettings ?? join(home, ".gemini", "antigravity-cli", "settings.json");
+    const fileSettings = readJsonFile(settingsPath) ?? {};
+    const effective: Record<string, unknown> = {
+      ...fileSettings,
+      ...(cli.settings ?? {}),
+      ...(cli.mode ? { agentMode: cli.mode } : {}),
+    };
+    for (const key of ["agentMode", "toolPermission", "permissionPreset", "permissionMode", "autoApprove"]) {
+      if (h[key] !== undefined) effective[key] = h[key];
+    }
+    return isAutoAntigravitySettings(effective);
+  }
+
+  if (agent === "claude-code") {
+    if (h.hook_event_name === "PreToolUse" && h.tool_name === "AskUserQuestion") return false;
+    const mode = lowerString(h.permission_mode);
+    if (mode !== undefined) return AUTO_PERMISSION_MODES.has(mode);
+    const candidates = [
+      ...(cwd ? [join(cwd, ".claude", "settings.local.json"), join(cwd, ".claude", "settings.json")] : []),
+      join(home, ".claude", "settings.json"),
+    ];
+    for (const file of candidates) {
+      const cfg = readJsonFile(file);
+      const perms = cfg?.permissions;
+      const defaultMode =
+        perms && typeof perms === "object"
+          ? lowerString((perms as Record<string, unknown>).defaultMode)
+          : undefined;
+      if (defaultMode !== undefined) return AUTO_PERMISSION_MODES.has(defaultMode);
+    }
+    return false;
+  }
+
+  if (agent === "codex") {
+    const mode = lowerString(h.permission_mode);
+    if (mode && AUTO_PERMISSION_MODES.has(mode)) return true;
+    const state: CodexPolicy = {};
+    extractCodexFields(h, state);
+    if (state.approvalPolicy === "never") return true;
+    if (state.approvalsReviewer && AUTO_REVIEWERS.has(state.approvalsReviewer)) return true;
+
+    const transcript = typeof h.transcript_path === "string" ? h.transcript_path : "";
+    if (transcript && existsSync(transcript)) {
+      const tr = readCodexTranscript(transcript);
+      state.approvalPolicy ??= tr.approvalPolicy;
+      state.approvalsReviewer ??= tr.approvalsReviewer;
+      if (state.approvalPolicy === "never") return true;
+      if (state.approvalsReviewer && AUTO_REVIEWERS.has(state.approvalsReviewer)) return true;
+      if (state.approvalsReviewer !== undefined && state.approvalPolicy !== undefined) return false;
+    }
+
+    const codexHome =
+      options.codexHome ?? (options.home ? join(home, ".codex") : process.env.CODEX_HOME || join(home, ".codex"));
+    const globalCfg = resolve(codexHome, "config.toml");
+    const candidates: string[] = [];
+    if (cwd) {
+      let dir = resolve(cwd);
+      while (true) {
+        const p = join(dir, ".codex", "config.toml");
+        if (p !== globalCfg && existsSync(p)) candidates.push(p);
+        const parent = dirname(dir);
+        if (parent === dir) break;
+        dir = parent;
+      }
+    }
+    if (existsSync(globalCfg)) candidates.push(globalCfg);
+    for (const file of candidates) {
+      try {
+        const cfg = parseCodexToml(readFileSync(file, "utf8"));
+        state.approvalPolicy ??= cfg.approvalPolicy;
+        state.approvalsReviewer ??= cfg.approvalsReviewer;
+        if (state.approvalPolicy === "never") return true;
+        if (state.approvalsReviewer && AUTO_REVIEWERS.has(state.approvalsReviewer)) return true;
+        if (state.approvalsReviewer !== undefined && state.approvalPolicy !== undefined) return false;
+      } catch {
+        // Ignore unreadable config files.
+      }
+    }
+    return (
+      state.approvalPolicy === "never" ||
+      (state.approvalsReviewer !== undefined && AUTO_REVIEWERS.has(state.approvalsReviewer))
+    );
+  }
+
+  return false;
+}
+
+export function shouldInterceptHook(
+  input: unknown,
+  hook: Hook,
+  config: AttentionConfig,
+  autoOptions?: AutoOptions,
+): boolean {
+  const kind = hook.question ? "question" : "permission";
+  if (!hookAllowed(config, hook.agent, kind)) return false;
+  if (
+    !hook.question &&
+    autoModeBehavior(config, hook.agent) === "defer" &&
+    autoHandled(input, hook.agent, autoOptions)
+  )
+    return false;
+  return true;
+}
+
 function displayable(command: unknown, cwd: unknown) {
   return (
     typeof command === "string" &&
@@ -37,7 +477,7 @@ export function parseHook(input: unknown, agent: string, blockId: string): Hook 
   // an explicit foreground request to run outside the sandbox. Never
   // manufacture a prompt for ordinary commands or change the tool input.
   if (agent === "antigravity") {
-    const event = input as {
+    const event = input as Record<string, unknown> & {
       hookEventName?: string;
       cwd?: unknown;
       toolCall?: { name?: string; id?: string; args?: Record<string, unknown> };
@@ -82,6 +522,9 @@ export function parseHook(input: unknown, agent: string, blockId: string): Hook 
   const h = input as {
     session_id?: unknown;
     hook_event_name?: string;
+    permission_mode?: unknown;
+    approvals_reviewer?: unknown;
+    approval_policy?: unknown;
     tool_name?: string;
     cwd?: unknown;
     tool_input?: Record<string, unknown>;
@@ -195,8 +638,12 @@ async function main(): Promise<object> {
     input += chunk;
     if (input.length > 65536) return {};
   }
-  const h = parseHook(JSON.parse(input), process.argv[2], id);
-  return h ? requestDecision(h) : {};
+  const raw = JSON.parse(input);
+  const agent = process.argv[2];
+  const h = parseHook(raw, agent, id);
+  if (!h) return {};
+  if (!shouldInterceptHook(raw, h, loadAttentionConfig())) return {};
+  return requestDecision(h);
 }
 if (import.meta.main) {
   const result = await main().catch(() => ({}));

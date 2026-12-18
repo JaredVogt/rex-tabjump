@@ -49,7 +49,7 @@ echo "Linked $link to $here (node: $node_bin)."
 
 if [ -f "$config_file" ] && grep -Fq 'require("tabjump")' "$config_file"; then
   rex config reload >/dev/null 2>&1 || true
-  echo "$config_file already loads tabjump. Press Cmd+O in Rex."
+  echo "$config_file already loads tabjump. Press Cmd+J in Rex."
 else
   echo "Add this line to $config_file, then run: rex config reload"
   echo

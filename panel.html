@@ -210,10 +210,77 @@
   footer { color: var(--dim); font-size: 16px; padding: 8px 8px 0; }
   footer.error { color: var(--error); }
   kbd { font: inherit; color: var(--fg); }
+  /* Attention shares the normal picker's window, picture and color tokens. */
+  body.attention > :is(header,#filter,#bar,#list,footer), body:not(.attention) #attention { display:none }
+  body.attention { padding:0; --tint:rgba(6,8,18,0.70); overflow:hidden }
+  #attention { display:flex; flex-direction:column; min-height:0; height:100%; text-shadow:inherit }
+  #attention button,#return-alerts { font:inherit; border:0; color:inherit; background:none; padding:0; border-radius:6px; text-shadow:inherit; cursor:pointer }
+  #attention button:focus-visible, #return-alerts:focus-visible { outline:2px solid var(--chip-bg); outline-offset:-2px }
+  #attention .a-head,#attention .a-foot,.a-meta,.a-buttons { display:flex; align-items:center; gap:10px }
+  #attention .a-head { padding:12px 16px; min-height:44px; flex:none; font-weight:600 }
+  .a-head svg,.a-open svg,#attention .a-foot svg,.a-meta svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-linejoin:round; stroke-linecap:round; stroke-width:1.7; vertical-align:middle }
+  #alert-count { font-size:15px; padding:2px 8px; border-radius:14px; background:var(--card-head); color:var(--fg); font-variant-numeric:tabular-nums }
+  #attention .a-close { padding:1px 7px; color:var(--dim); font-size:22px; margin-left:auto }
+  #attention .a-close:hover,#attention .a-foot button:hover,#return-alerts:hover { background:var(--selected); color:white }
+  #alert-body { min-height:0; flex:1; position:relative }
+  #alerts { height:100%; overflow-y:auto; overscroll-behavior:contain; overflow-anchor:none; padding:0 16px 0 10px; scrollbar-width:none }
+  #alerts::-webkit-scrollbar { display:none }
+  #track { position:absolute; top:0; bottom:0; right:2px; width:12px; cursor:pointer; touch-action:none }
+  #track::before, #thumb { position:absolute; right:3px; width:5px; border-radius:5px; background:var(--line) }
+  #track::before { content:""; inset-block:0 }
+  #thumb { background:var(--dim); opacity:.8 }
+  #track:hover #thumb { width:8px; opacity:1 }
+  #alerts .card { margin:0; flex:none }
+  #alerts .card + .card { margin-top:8px }
+  #alerts .selected { border-color:var(--tone); box-shadow:inset 0 0 0 1px var(--tone) }
+  #alerts .session { font-size:15px; display:flex; align-items:center; text-align:left; width:100%; border-radius:0; background:var(--card-head); padding:6px 10px; color:var(--session); border-bottom:1px solid var(--card-line) }
+  .a-name,.a-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
+  .a-name { max-width:45% }
+  .a-title { color:var(--fg); font-size:18px; text-transform:none; letter-spacing:normal }
+  .a-open { margin-left:auto }
+  #attention .chip { display:inline-grid; place-items:center; min-width:24px; height:24px; background:#392f15a8; border:1px solid #efc95399; color:var(--match); font-size:16px; flex:none }
+  #attention.armed .chip { background:var(--chip-bg); color:var(--chip-fg); border-color:#c29f39 }
+  #attention .a-main { background:color-mix(in srgb,var(--tone) 14%, transparent); padding:9px 13px 11px; cursor:pointer; font-size:17px }
+  #attention .card:hover .session { background:var(--selected) }
+  .a-meta { font-size:16px; font-weight:600; color:var(--tone); gap:8px; flex-wrap:wrap }
+  .a-meta .dot { background:var(--tone); border-color:var(--tone); opacity:1 }
+  .a-meta .a-app { margin-left:auto; font-size:15px; font-weight:400; color:var(--dim) }
+  .a-meta time { font:14px/1.4 ui-monospace, Menlo, monospace; color:var(--fg) }
+  .a-text { margin-top:4px; overflow-wrap:anywhere }
+  .a-command,.a-cwd { display:block; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; -webkit-user-select:text; cursor:text; font:15px/1.4 ui-monospace,Menlo,monospace }
+  .a-command { margin:9px 0 5px; padding:8px 10px; border-radius:6px; background:#0006; border:1px solid var(--line) }
+  .a-cwd { color:var(--dim); font-size:14px }
+  .a-buttons { flex-wrap:wrap; justify-content:flex-end; margin-top:10px }
+  #attention .a-act { display:flex; align-items:center; gap:7px; border:1px solid #ffffff44; background:var(--box); font-size:16px; padding:5px 11px; font-weight:600 }
+  #attention .a-act:hover { background:var(--selected) }
+  #attention .a-yes { background:#e2b4f6; color:#2c113a; text-shadow:none }
+  #attention .a-yes:hover { background:#efccff }
+  #attention .a-yes .chip { background:#301c39 }
+  #attention.armed .a-yes .chip { background:var(--chip-bg) }
+  #attention .a-answer { width:100%; text-align:left; overflow-wrap:anywhere }
+  .a-desc { font-size:14px; font-weight:400; color:var(--dim) }
+  #attention .a-foot { flex:none; padding:8px 12px; flex-wrap:wrap; font-size:15px; color:var(--dim) }
+  #attention .a-foot button,#return-alerts { display:flex; align-items:center; gap:7px; font-size:15px; font-weight:600; padding:5px 8px; background:var(--box); color:var(--fg); border:1px solid var(--line) }
+  #attention #to-tabs { margin-left:auto }
+  #attention .mode-text { color:var(--match); font-weight:600 }
+  #attention .a-foot [hidden],#return-alerts[hidden],#attention [hidden] { display:none }
+  #attention #a-message { color:var(--match); margin:0 14px; font-size:15px; overflow-wrap:anywhere }
+  #attention .a-foot kbd { border:1px solid var(--line); padding:1px 5px; border-radius:4px; background:var(--box) }
+  @media(max-width:560px){
+    #attention .a-main,.a-meta,#attention .a-act { font-size:14px }
+    .a-meta .a-app,.a-meta time,.a-cwd,.a-command { font-size:12px }
+    #alerts .session { font-size:13px; gap:6px }
+    .a-title { font-size:15px }
+    .a-head { font-size:16px }
+    #attention .a-foot { font-size:13px }
+    .a-answer { flex-wrap:wrap }
+  }
 </style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M5 10a7 7 0 1 1 14 0c0 5 2 5 2 7H3c0-2 2-2 2-7ZM10 20a2.5 2.5 0 0 0 4 0"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
   <symbol id="i-branch" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
     <circle cx="3" cy="2.5" r="1.4"/><circle cx="3" cy="9.5" r="1.4"/><circle cx="9" cy="4" r="1.4"/>
     <path d="M3 4v4M9 5.4c0 2-2.5 1.6-6 2.6"/>
@@ -222,7 +289,24 @@
     <rect x="1.5" y="2" width="9" height="3.2" rx="1"/><rect x="1.5" y="6.8" width="9" height="3.2" rx="1"/>
   </symbol>
 </svg>
-<header><h1>Jump to tab</h1><span id="count"></span></header>
+<section id="attention" aria-label="Tab Jump Attention">
+  <div class="a-head" id="a-head">
+    <svg aria-hidden="true"><use href="#i-bell"/></svg> Tab Jump · Attention
+    <span id="alert-count"></span>
+    <button id="a-close" class="a-close" title="Dismiss the queue" aria-label="Dismiss the queue">×</button>
+  </div>
+  <div id="alert-body">
+    <div id="alerts"></div>
+    <div id="track" hidden><div id="thumb"></div></div>
+  </div>
+  <div id="a-message" role="status"></div>
+  <div class="a-foot" id="a-foot">
+    <button id="a-focus"><kbd>⌘ J</kbd> Use keys</button>
+    <span class="mode-text" id="a-help" hidden></span>
+    <button id="to-tabs">All tabs</button>
+  </div>
+</section>
+<header><h1>Jump to tab</h1><span id="count"></span><button id="return-alerts" hidden>Attention</button></header>
 <div id="filter"></div>
 <div id="bar"></div>
 <div id="list"></div>
@@ -494,6 +578,7 @@ async function go(tab) {
 }
 
 function close() {
+  if (live) return live.back();
   busy = true;
   post("close").catch(() => {});
 }
@@ -506,8 +591,9 @@ function keyOf(e) {
   return [...e.key].length === 1 ? e.key : null;
 }
 
+let live = null;
 function onKey(e) {
-  if (busy) return;
+  if (busy || (document.body.hasAttribute("data-live") && !live?.inPicker())) return;
   const key = keyOf(e);
   if (key === null) return;
   e.preventDefault();
@@ -529,13 +615,20 @@ const picture = new Image();
 picture.onload = () => document.body.classList.add("has-bg");
 picture.src = "background";
 
-fetch("tabs")
+let generation = 0;
+function loadPicker() {
+  const current = ++generation;
+  busy = false;
+  state = null;
+  failure = "";
+  fetch("tabs")
   .then(async (res) => {
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !Array.isArray(data.tabs)) throw new Error(data.error || `HTTP ${res.status}`);
     return data;
   })
   .then((data) => {
+    if (current !== generation) return;
     state = createState(data.tabs, data.history);
     render();
     // Tabs on other hosts take a couple of seconds; they join the list
@@ -543,7 +636,7 @@ fetch("tabs")
     fetch("more")
       .then((res) => (res.ok ? res.json() : { tabs: [] }))
       .then((more) => {
-        if (!Array.isArray(more.tabs) || more.tabs.length === 0 || busy) return;
+        if (generation !== current || !Array.isArray(more.tabs) || more.tabs.length === 0 || busy) return;
         addTabs(state, more.tabs);
         render();
       })
@@ -554,6 +647,14 @@ fetch("tabs")
     }
   })
   .catch((err) => { failure = `Couldn't read the tabs: ${err.message}`; render(); });
+}
+if (document.body.hasAttribute("data-live")) {
+  el("return-alerts").hidden = false;
+  const {connectAttention} = await import("./attention-ui.js");
+  live = connectAttention({post, loadPicker, node, pickerKey: key => onKey({key, preventDefault(){}})});
+} else {
+  loadPicker();
+}
 </script>
 </body>
 </html>

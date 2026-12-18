@@ -15,6 +15,14 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import {
+  AGENTS,
+  configPath,
+  loadAttentionConfig,
+  starterConfig,
+  type AgentName,
+  type AttentionConfig,
+} from "./attention-config.ts";
 import { stateDir } from "./attention-hook.ts";
 
 const home = homedir();
@@ -28,13 +36,17 @@ type Command = { type: string; command: string; timeout: number };
 type Group = { matcher?: string; hooks: Command[] };
 type Settings = { hooks?: Record<string, Group[]> };
 type Agent = "codex" | "claude-code";
+export type HookToggle = boolean | { permissions: boolean; questions?: boolean };
 
 // Keep other hooks, their order and therefore their trust indices intact.
-export function configure(settings: Settings, agent: Agent, node: string, enable: boolean) {
+export function configure(settings: Settings, agent: Agent, node: string, toggle: HookToggle) {
   const hooks = settings.hooks ?? {};
+  const permissions = typeof toggle === "boolean" ? toggle : toggle.permissions;
+  const questions = typeof toggle === "boolean" ? toggle : Boolean(toggle.questions);
   const events = agent === "codex" ? ["PermissionRequest"] : ["PermissionRequest", "PreToolUse"];
   const command = `${quoted(node)} ${quoted(adapter)} ${agent}`;
   for (const event of events) {
+    const enable = event === "PermissionRequest" ? permissions : questions;
     const groups = hooks[event] ?? [];
     const matcher = event === "PermissionRequest" ? "^Bash$" : "^AskUserQuestion$";
     const index = groups.findIndex(
@@ -53,7 +65,41 @@ export function configure(settings: Settings, agent: Agent, node: string, enable
       if (!groups.length) delete hooks[event];
     }
   }
-  if (enable) settings.hooks = hooks;
+  if (permissions || questions) settings.hooks = hooks;
+}
+
+export type HookPlan = Partial<Record<AgentName, { permissions: boolean; questions?: boolean }>>;
+
+export function planHooks(config: AttentionConfig, configExists: boolean, argv: string[]): HookPlan {
+  const plan: HookPlan = {};
+  const statusOnly = argv.includes("--status-only");
+  if (configExists) {
+    for (const agent of AGENTS) {
+      const a = config.agents[agent];
+      const active = !statusOnly && a.mode === "hooks";
+      plan[agent] =
+        agent === "claude-code"
+          ? { permissions: active && a.permissions, questions: active && a.questions }
+          : { permissions: active && a.permissions };
+    }
+  } else if (statusOnly) {
+    plan["claude-code"] = { permissions: false, questions: false };
+    plan.codex = { permissions: false };
+    plan.antigravity = { permissions: false };
+  }
+  const flags: [AgentName, string, string][] = [
+    ["claude-code", "--claude", "--no-claude"],
+    ["codex", "--codex", "--no-codex"],
+    ["antigravity", "--antigravity", "--no-antigravity"],
+  ];
+  for (const [agent, on, off] of flags) {
+    if (argv.includes(off)) {
+      plan[agent] = agent === "claude-code" ? { permissions: false, questions: false } : { permissions: false };
+    } else if (argv.includes(on)) {
+      plan[agent] = agent === "claude-code" ? { permissions: true, questions: true } : { permissions: true };
+    }
+  }
+  return plan;
 }
 
 export function configureAntigravity(settings: Record<string, unknown>, node: string, enable: boolean) {
@@ -75,7 +121,8 @@ function save(path: string, data: string, mode = 0o600) {
   writeFileSync(tmp, data, { flag: "wx", mode });
   renameSync(tmp, path);
 }
-function hooks(agent: Agent | "antigravity", node: string, enable: boolean) {
+function hooks(agent: Agent | "antigravity", node: string, toggle: HookToggle) {
+  const enable = typeof toggle === "boolean" ? toggle : toggle.permissions || Boolean(toggle.questions);
   const dest =
     agent === "antigravity"
       ? join(home, ".gemini", "config", "hooks.json")
@@ -88,7 +135,7 @@ function hooks(agent: Agent | "antigravity", node: string, enable: boolean) {
   const settings = JSON.parse(original);
   const before = JSON.stringify(settings);
   if (agent === "antigravity") configureAntigravity(settings, node, enable);
-  else configure(settings, agent, node, enable);
+  else configure(settings, agent, node, toggle);
   if (JSON.stringify(settings) === before) return;
   mkdirSync(dirname(path), { recursive: true });
   if (existsSync(path)) {
@@ -136,13 +183,39 @@ function running() {
 }
 function main() {
   const cmd = process.argv[2];
+  const cfgFile = configPath();
+  if (cmd === "init") {
+    const force = process.argv.includes("--force");
+    if (existsSync(cfgFile) && !force) {
+      throw new Error(`Config already exists at ${cfgFile} (pass --force to overwrite).`);
+    }
+    mkdirSync(dirname(cfgFile), { recursive: true });
+    save(cfgFile, starterConfig(process.argv.includes("--status-only")), 0o644);
+    console.log("Wrote Attention config to", cfgFile);
+    console.log("Run `node attention-setup.ts install` to sync hooks and refresh the listener.");
+    return;
+  }
   if (process.platform !== "darwin") throw new Error("Attention requires macOS and Rex for Mac.");
   if (cmd === "status") {
     console.log(running().match(/state = [^\n]+/)?.[0] ?? "Not loaded");
+    const hasConfig = existsSync(cfgFile);
+    const cfg = loadAttentionConfig({ path: cfgFile, strict: hasConfig });
+    console.log("Config:", hasConfig ? cfgFile : `${cfgFile} (not created; using defaults)`);
+    console.log(
+      "Modes:",
+      AGENTS.map((a) => {
+        const entry = cfg.agents[a];
+        if (entry.mode !== "hooks") return `${a}=${entry.mode}`;
+        const parts = [entry.permissions ? "permissions" : "", entry.questions ? "questions" : ""].filter(Boolean);
+        return `${a}=hooks(${parts.join("+") || "none"},auto:${entry.autoMode})`;
+      }).join("  "),
+    );
     return;
   }
   if (cmd !== "install" && cmd !== "uninstall")
-    throw new Error("Use install [--codex] [--claude] [--antigravity], status or uninstall");
+    throw new Error(
+      "Use init [--status-only] [--force], install [--status-only] [--[no-]codex] [--[no-]claude] [--[no-]antigravity], status or uninstall",
+    );
   const node =
     ["/opt/homebrew/bin/node", "/usr/local/bin/node"].find(
       (p) => existsSync(p) && realpathSync(p) === process.execPath,
@@ -156,11 +229,20 @@ function main() {
     console.log("Stopped Attention and removed its login item. Settings backups remain in", stateDir);
     return;
   }
+  const hasConfig = existsSync(cfgFile);
+  const cfg = loadAttentionConfig({ path: cfgFile, strict: hasConfig });
+  const plan = planHooks(cfg, hasConfig, process.argv.slice(3));
   const rexDir = dirname(execFileSync("/usr/bin/which", ["rex"], { encoding: "utf8" }).trim());
   const files = [
     "attention-watch.ts",
+    "attention-web.ts",
+    "attention-ui.js",
+    "tabjump-web.ts",
+    "remote.lua",
+    "panel.html",
     "attention-panel.ts",
     "attention.ts",
+    "attention-config.ts",
     "attention-origin.lua",
     "attention-hook.ts",
     "terminal.ts",
@@ -193,9 +275,10 @@ function main() {
       }
     }
   }
-  if (process.argv.includes("--claude")) hooks("claude-code", node, true);
-  if (process.argv.includes("--codex")) hooks("codex", node, true);
-  if (process.argv.includes("--antigravity")) hooks("antigravity", node, true);
+  for (const agent of AGENTS) {
+    if (plan[agent]) hooks(agent, node, plan[agent]!);
+  }
   console.log("Started", label, "and enabled login startup.");
+  if (!hasConfig) console.log("Tip: run `node attention-setup.ts init` to create", cfgFile);
 }
 if (import.meta.main) main();

@@ -67,9 +67,10 @@ export function sameTab(a: Pick<Source, "sessionId" | "windowId">, b: Pick<Sourc
   return a.sessionId === b.sessionId && a.windowId === b.windowId;
 }
 
-const jumps = HINT_KEYS.slice(0, 7) + "qwefj";
 const allows = "yuioptr";
-const denies = "nmbvcxz";
+const denies = "nmbvcfz";
+// Navigation, dismissal and reply keys are never tab hints.
+const jumps = [...HINT_KEYS].filter((k) => !("jkx" + allows + denies).includes(k));
 
 export class Inbox {
   items: Notice[] = [];
@@ -100,7 +101,7 @@ export class Inbox {
       if (!oldest) return;
       this.remove(oldest.id);
     }
-    const key = old?.key || [...jumps].find((k) => !this.items.some((n) => n.key === k)) || "";
+    const key = old?.key || jumps.find((k) => !this.items.some((n) => n.key === k)) || "";
     const item: Notice = { ...source, ...signal, key, id: this.next++ };
     if (request) {
       const i = [...allows].findIndex((k) => !this.items.some((n) => n.reply?.yes === k));

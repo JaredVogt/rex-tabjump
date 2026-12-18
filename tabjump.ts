@@ -31,7 +31,7 @@ const TITLE_MAX = 50; // the longest tab name shown
 const SELECTED_BG = "48;2;31;90;55"; // the selected row's bar
 
 async function cellHeight(): Promise<number> {
-  const size = await blockCall(process.env.REX_SESSION ?? "", SELF_BLOCK, "size");
+  const size = await blockCall(SELF_BLOCK, SELF_BLOCK, "size");
   return typeof size.cell_height_px === "number" ? size.cell_height_px : 0;
 }
 

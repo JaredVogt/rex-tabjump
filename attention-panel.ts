@@ -71,11 +71,13 @@ function card(n: Notice, width: number, selected: boolean, focused: boolean): Ro
     // Both strings have already passed the ASCII-only hook check.
     const room = Math.max(1, width - 3);
     const fits = width >= 32 && command.length <= room * 3 && cwd.length <= room * 3;
-    for (const [prefix, value] of [[" $ ", command], ["   ", cwd]]) {
+    for (const [prefix, value] of [
+      [" $ ", command],
+      ["   ", cwd],
+    ]) {
       const pieces = fits ? Math.ceil(value.length / room) : 1;
       for (let i = 0; i < pieces; i++) {
-        const text = (i ? "   " : prefix) +
-          (fits ? value.slice(i * room, (i + 1) * room) : clip(value, room));
+        const text = (i ? "   " : prefix) + (fits ? value.slice(i * room, (i + 1) * room) : clip(value, room));
         rows.push({ line: prefix === "   " ? paint(muted, text) : text, hit });
       }
     }
@@ -103,6 +105,7 @@ export function render(
   height: number,
   selected: number,
   find: string | null = null,
+  firstVisible?: number,
 ) {
   const width = Math.max(1, columns - 2);
   const rows: string[] = [];
@@ -114,13 +117,18 @@ export function render(
     list.findIndex((item) => item.id === selected),
   );
   const cards = list.map((n) => card(n, width, n.id === selected, data.focused));
+  // Keep the viewport steady until the cursor actually crosses an edge.
+  const anchor = list.findIndex((n) => n.id === firstVisible);
   let start = current,
     end = current,
     used = cards[current]?.length ?? 0;
   const budget = Math.max(0, height - 2);
-  while (start > 0 && used + cards[start - 1].length <= budget) used += cards[--start].length;
+  const canPrepend = () => start > 0 && used + cards[start - 1].length <= budget;
+  while (start > anchor && canPrepend()) used += cards[--start].length;
   while (end + 1 < cards.length && used + cards[end + 1].length <= budget) used += cards[++end].length;
-  const range = list.length > end - start + 1 ? `${start + 1}–${end + 1}/${list.length}` : String(list.length);
+  while (canPrepend()) used += cards[--start].length;
+  const overflow = list.length > end - start + 1;
+  const range = overflow ? `${start + 1}–${end + 1}/${list.length}` : String(list.length);
   const close = " × ";
   rows.push(line(paint("1;" + mint, " Tab Jump · Attention  " + range), paint(muted, close), width));
   hits.push({ x: width - 2, end: width, y: 1, action: { type: "hide" } });
@@ -147,6 +155,20 @@ export function render(
     }
   }
   while (rows.length < height - 1) rows.push("");
+  // The track occupies its own column. It never overlaps a jump or reply.
+  const track = overflow && budget >= 2 ? { x: width + 1, y: 2, length: budget } : null;
+  if (track) {
+    const size = Math.min(budget - 1, Math.max(1, Math.round((budget * (end - start + 1)) / list.length)));
+    const top = Math.round(((budget - size) * start) / (list.length - (end - start + 1)));
+    for (let i = 0; i < budget; i++) {
+      const content = clipStyled(rows[i + 1], width);
+      const thumb = i >= top && i < top + size;
+      rows[i + 1] =
+        content +
+        " ".repeat(Math.max(0, width - shown(content))) +
+        paint(thumb ? mint : "38;2;64;110;82", thumb ? "┃" : "│");
+    }
+  }
   rows.push(
     data.message
       ? paint(gold, " " + data.message)
@@ -155,8 +177,8 @@ export function render(
         : paint(
             muted,
             data.focused
-              ? " ↑↓ move · / find · 9 back · Esc return · x hide"
-              : " ⌘O use keys · Click a row to jump",
+              ? " j/k ↑↓ move · / find · 9 back · Esc return · x hide"
+              : " ⌘J use keys · Click a row to jump",
           ),
   );
   return {
@@ -164,11 +186,23 @@ export function render(
     hits,
     list,
     current,
+    firstVisible: list[start]?.id,
+    track,
     text: rows
       .slice(0, height)
-      .map((r, i) => esc + (i + 1) + ";1H" + clipStyled(r, width) + esc + "K")
+      .map(
+        (r, i) =>
+          esc + (i + 1) + ";1H" + clipStyled(r, track && i > 0 && i < height - 1 ? width + 1 : width) + esc + "K",
+      )
       .join(""),
   };
+}
+
+export function movement(raw: string, find: string | null): number {
+  const navigating = find === null || find.length === 2;
+  if (raw === "\x1b[A" || raw === "\x10" || (navigating && raw.toLowerCase() === "k")) return -1;
+  if (raw === "\x1b[B" || raw === "\x0e" || (navigating && raw.toLowerCase() === "j")) return 1;
+  return 0;
 }
 
 function run() {
@@ -182,7 +216,7 @@ function run() {
   let frame = render(data, output.columns, output.rows, selected);
   let busy = false;
   function draw() {
-    frame = render(data, output.columns || 55, output.rows || 12, selected, find);
+    frame = render(data, output.columns || 55, output.rows || 12, selected, find, frame.firstVisible);
     output.write(frame.text);
   }
   function act(action?: Action) {
@@ -192,10 +226,11 @@ function run() {
   }
   function move(delta: number) {
     const count = frame.list.length;
-    if (count) selected = frame.list[(frame.current + delta + count) % count].id;
+    if (count) selected = frame.list[Math.max(0, Math.min(count - 1, frame.current + delta))].id;
     draw();
   }
   let down: Action | undefined;
+  let dragging = false;
   function key(raw: string) {
     if (busy) return;
     const mouse = /^\x1b\[<(\d+);(\d+);(\d+)([mM])$/.exec(raw);
@@ -203,6 +238,19 @@ function run() {
       const [, button, x, y, part] = mouse;
       if (button === "64" || button === "65") {
         move(button === "64" ? -1 : 1);
+        return;
+      }
+      const t = frame.track;
+      if (button === "0" && part === "M") {
+        dragging = !!t && Number(x) === t.x && Number(y) >= t.y && Number(y) < t.y + t.length;
+        down = undefined;
+      }
+      if (dragging && (button === "0" || button === "32")) {
+        if (part === "m") dragging = false;
+        if (t) {
+          const pos = Math.round(((Number(y) - t.y) * (frame.list.length - 1)) / (t.length - 1));
+          move(pos - frame.current);
+        }
         return;
       }
       if (button !== "0") return;
@@ -214,8 +262,8 @@ function run() {
       }
       return;
     }
-    if (raw === "\x1b[A" || raw === "\x10") return move(-1);
-    if (raw === "\x1b[B" || raw === "\x0e") return move(1);
+    const delta = movement(raw, find);
+    if (delta) return move(delta);
     if (raw === "\x03") return act({ type: "hide" });
     if (raw === "\x1b") {
       if (find !== null) {
@@ -246,7 +294,7 @@ function run() {
   }
   function exit() {
     if (input.isTTY) input.setRawMode(false);
-    output.write("\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?25h\x1b[?1049l");
+    output.write("\x1b[?1006l\x1b[?1002l\x1b[?2004l\x1b[?25h\x1b[?1049l");
     process.exit(0);
   }
   socket.on("error", exit).on("close", exit);
@@ -255,13 +303,16 @@ function run() {
     socket.write(JSON.stringify({ panel: token, blockId: process.env.REX_BLOCK }) + "\n"),
   );
   output.write(
-    "\x1b]11;#0b2e1a\x07\x1b]10;#e4f1e8\x07\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[?1000h\x1b[?1006h\x1b[2J",
+    "\x1b]11;#0b2e1a\x07\x1b]10;#e4f1e8\x07\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[?1002h\x1b[?1006h\x1b[2J",
   );
   if (input.isTTY) input.setRawMode(true);
   createInterface({ input: socket }).on("line", (line) => {
     const next: Display = JSON.parse(line);
     if (!next.focused) find = null;
-    if (!data.focused || !next.items.some((n) => n.id === selected)) selected = next.items.at(-1)?.id ?? 0;
+    const oldIndex = data.items.findIndex((n) => n.id === selected);
+    if ((!data.focused && !next.focused) || oldIndex < 0) selected = next.items.at(-1)?.id ?? 0;
+    else if (!next.items.some((n) => n.id === selected))
+      selected = (next.items[oldIndex] ?? next.items.at(-1))?.id ?? 0;
     data = next;
     busy = false;
     draw();

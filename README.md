@@ -1,7 +1,8 @@
 # rex-tabjump
 
-A tab jumper for [Rex](https://www.superlogical.com/rex). Press Cmd+O and a
-floating panel lists every tab in every session. Type two characters of a
+A tab jumper for [Rex](https://www.superlogical.com/rex). Press Cmd+J to focus
+[Attention](#attention-in-rex-for-mac) when alerts are visible. Otherwise,
+Cmd+J opens the picker for all tabs in every session. Type two characters of a
 tab's name, then the hint that appears on it, and you are there. It works the
 way hop.nvim does.
 
@@ -65,7 +66,7 @@ session shows only its tabs; picking a status shows only tabs in that state.
 
 ### The last tab
 
-`9` jumps back to the tab the panel last took you from, so ⌘O 9 twice
+`9` jumps back to the tab the panel last took you from, so ⌘J 9 twice
 flips between two tabs. The panel only knows the jumps it made itself: if
 you have since moved to another tab some other way, `9` goes to where its
 last jump went instead.
@@ -84,14 +85,15 @@ All are optional. These are the defaults:
 
 ```lua
 require("tabjump").setup{
-  key = "cmd+o",       -- open the panel; false for no shortcut
+  key = "cmd+j",       -- open the panel; false for no shortcut
   node = nil,          -- the node to run the panels with; looked for by default
   columns = 84,        -- the panel's width in characters
   left = 0.25,         -- its left edge, as a fraction of the window's width
   top = 0.12,          -- its top edge, as a fraction of the window's height
   height = 0.7,        -- its height, as a fraction of the window's height
   font_bump = 0,       -- font size steps above your terminal font; 0 for none
-  web_key = "cmd+j",   -- open the web panel; false for no shortcut
+  prefer_web = true,   -- use RexWeb for Cmd+J and Attention when installed
+  web_key = false,     -- optional separate shortcut for All tabs in RexWeb
   web_width = 900,     -- the web panel's width in pixels; 1 or less is a fraction of the window
   rexweb = "~/Applications/RexWeb.app",
   dir = nil,           -- the folder holding tabjump.ts; found by default
@@ -118,16 +120,16 @@ branch.
 
 ## The web panel
 
-With [rexweb](https://github.com/JaredVogt/rexweb) installed, Cmd+J opens the
-same panel drawn as a web page, with more about each tab: its folder, git
+With [rexweb](https://github.com/JaredVogt/rexweb) installed, Cmd+J
+opens the graphical picker. It shows each tab's folder, git
 branch, and what its program last said. Restyle it by editing `panel.html`.
 
 ![The web panel listing nine tabs in three sessions, with hints on the words that match the typed letters "re"](docs/web-panel.png)
 
 Here `re` has been typed, and each word that contains it shows a hint.
 
-The default Cmd+J shortcut is bound only when RexWeb is found. The "Jump to
-Tab (Web)" action is always there, and says so if RexWeb is missing.
+Without RexWeb, Cmd+J uses the terminal picker. You can set a separate
+`web_key` for the “Jump to Tab (Web)” action if you want one.
 
 For a background picture, put a file named `background.gif` (or `.png`,
 `.jpg`, `.webp`) in this folder.
@@ -140,10 +142,17 @@ requests from the panel, use the flags below. Install again after updating
 the code to refresh the private copy used by the login service.
 
 ```sh
-node attention-setup.ts install --claude --codex --antigravity
+node attention-setup.ts init          # creates ~/.config/rex-tabjump/attention.json
+node attention-setup.ts install       # syncs hooks from config and starts the listener
 rex config reload
 node attention-setup.ts status
 ```
+
+To drive Attention purely by direct Rex program status (no agent hooks at
+all), run `node attention-setup.ts init --status-only` (or pass
+`--status-only` to `install`). You can also toggle individual hooks with
+`--claude`/`--no-claude`, `--codex`/`--no-codex`, and
+`--antigravity`/`--no-antigravity`.
 
 In Codex, open `/hooks` and review the new `PermissionRequest` entry before
 using inline replies. Open a new agent session if it hasn't picked up its
@@ -151,24 +160,32 @@ updated hooks. The [Codex hook review guide](https://learn.chatgpt.com/docs/hook
 describes this trust step. No changes to agent permission modes are needed.
 
 A bell or a program reporting blocked, error or done opens a floating
-terminal at the same top-left position as the regular Tab Jump picker.
-It follows the picker's `left` and `top` settings, keeps its own compact
-size, and leaves the keyboard where it was. The queue
-shows the newest event at the bottom with local clock times. Events from
+panel at the same top-left position as the regular Tab Jump picker.
+It follows the picker's `left` and `top` settings and leaves the keyboard
+where it was. It grows toward the bottom of the Rex window as alerts
+arrive. When the queue no longer fits, use the wheel, click or drag the
+scrollbar, or focus Attention and move with `j` and `k`. The queue shows
+the newest event at the bottom with local clock times. Events from
 the tab you are viewing, including its other splits, stay in that tab.
 Visiting the tab clears its notices. Updates from the same pane keep its
 letter and replace the previous notice. The listener starts with new
 events and doesn't replay old completions.
 
-Click a row or press **Cmd+O** and the letter beside a tab to jump to its
-session, tab and reporting pane. Without the panel, Cmd+O still opens
-the usual all-tabs picker. Cmd+J still opens the web picker.
+Click a row or press **Cmd+J** and the letter beside a tab to jump to its
+session, tab and reporting pane. When there are no alerts, Cmd+J opens
+the usual all-tabs picker. Click **All tabs** to browse every tab in
+the same RexWeb window while alerts are pending.
+Click **Attention** or press **Cmd+J** to return to the queue. Escape
+returns keyboard focus to the terminal. The listener uses the same width,
+background picture and colors as the web picker. With RexWeb unavailable
+or `prefer_web = false`, Cmd+J and Attention use the terminal renderer.
 
 | In Attention | Action |
 |---|---|
 | Yellow letter by a tab | Jump to the pane that reported it |
 | Letter by a reply | Send that one reply and return focus |
-| Up / Down, Return | Select and open a row |
+| `j` / `k` or Down / Up | Move down or up one alert and scroll it into view |
+| Return | Open the selected alert |
 | `/` and two letters | Find a tab or session, then choose its hint if needed |
 | `9` | Return to the previous local tab |
 | Escape | Clear a search or give the keyboard back |
@@ -198,7 +215,45 @@ to run outside its sandbox. The shown command requires a user response
 before the hook returns a decision. Otherwise Antigravity applies its usual
 policy. Other Antigravity prompts open in their original tabs. The global
 hook lives in `~/.gemini/config/hooks.json` and requires a verified Rex
-terminal and Antigravity process to show a reply.
+terminal and Antigravity process to show a reply. When an agent is running
+in an automatic approval mode (Claude Code `auto`/`bypassPermissions`/`dontAsk`,
+Codex `approvals_reviewer = "auto_review"` or `approval_policy = "never"`,
+or Antigravity `auto`/`always-proceed`/`--dangerously-skip-permissions`),
+permission hooks defer immediately so the agent is not stalled and phantom
+prompts are not shown; if the agent still pauses for human input, Rex
+program status opens a jump-to-tab alert.
+
+### Configuring Attention (`~/.config/rex-tabjump/attention.json`)
+
+Hooks and the listener read `~/.config/rex-tabjump/attention.json` live, so
+edits take effect immediately without restarting the LaunchAgent. Run
+`node attention-setup.ts install` after changing which hooks are enabled to
+also add or remove the corresponding entries in each agent's own hook file.
+
+```json
+{
+  "mode": "hooks",
+  "autoMode": "defer",
+  "agents": {
+    "claude-code": { "mode": "hooks", "permissions": true, "questions": true },
+    "codex": { "mode": "hooks", "permissions": true },
+    "antigravity": "status"
+  }
+}
+```
+
+- `"mode": "status"` drives every agent purely from Rex's direct program
+  status and bell events (no hooks are intercepted). `"mode": "hooks"` enables
+  hook replies where configured.
+- `"autoMode": "defer"` (default) skips permission hooks when an agent is in
+  an automatic approval mode so it is neither stalled nor shown as a phantom
+  prompt. Set `"intercept"` to prompt in Tab Jump anyway.
+- `"agents"` overrides behavior per agent (`"claude-code"`/`"claude"`,
+  `"codex"`, `"antigravity"`/`"agy"`): use `"hooks"`, `"status"`, `"off"`
+  (mutes both hooks and status alerts for that agent), or an object with
+  `mode`, `permissions`, `questions` (Claude Code), and `autoMode`.
+- `"status"` optionally filters direct Rex status alerts (`false` to disable
+  passive status notices, or e.g. `{ "bell": false, "done": false }`).
 
 Attention watches sessions on the local Rex server. It uses the Mac app's
 last-focused session preference and the session's active tab. With several
@@ -226,7 +281,7 @@ pnpm typecheck
   pure, and both panels share it.
 - `tabs.ts` reads the tabs from Rex and carries out a jump or a rename.
 - `tabjump.ts` is the terminal panel; `tabjump-web.ts` and `panel.html` are
-  the web panel.
+  the web panel. `attention-ui.js` draws live notices using `attention-web.ts`.
 - `init.lua` registers the two actions and their shortcuts.
 
 `node tabjump.ts --list` prints the tab list without opening the panel.
