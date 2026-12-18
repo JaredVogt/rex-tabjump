@@ -17,13 +17,12 @@ You can also rename tabs from the list without visiting them.
 
 - Rex, with the `rex` command on your PATH.
 - Node.js 22.18 or later. The panels are TypeScript that Node runs directly.
-- For the [web panel](#the-web-panel): RexWeb, which is required, since the
-  web panel is a RexWeb window laid over a Rex pane. It must be
-  [my fork of rexweb](https://github.com/JaredVogt/rexweb), not
-  [the original](https://github.com/acoyfellow/rexweb): from Rex 1.0.1 on,
-  the original can't open a pane at all, and tabjump is built and tested
-  against the fork. Without RexWeb, Cmd+J opens the terminal panel instead,
-  which doesn't have the sessions outline.
+- For the [web panel](#the-web-panel), install
+  [the RexWeb fork](https://github.com/JaredVogt/rexweb). Without RexWeb,
+  Cmd+J opens the terminal panel, which doesn't have the sessions outline.
+- For the warm picker, keep a checkout of the fork's `fork` branch beside
+  `rex-tabjump` or in `~/src/rexweb`. The installer uses the Xcode command
+  line tools on macOS 14 or later. Set `REXWEB_SRC` to use another checkout.
 
 ## Install
 
@@ -96,6 +95,7 @@ require("tabjump").setup{
   height = 0.7,        -- its height, as a fraction of the window's height
   font_bump = 0,       -- font size steps above your terminal font; 0 for none
   prefer_web = true,   -- use RexWeb for Cmd+J and Attention when installed
+  warm_web = true,     -- preload the local WebKit picker for keyboard and palette actions
   web_key = false,     -- optional separate shortcut for All tabs in RexWeb
   web_width = 900,     -- the web panel's width in pixels; 1 or less is a fraction of the window
   rexweb = "~/Applications/RexWeb.app",
@@ -126,6 +126,33 @@ branch.
 With [rexweb](https://github.com/JaredVogt/rexweb) installed, Cmd+J
 opens the graphical picker. It shows each tab's folder, git
 branch, and what its program last said. Restyle it by editing `panel.html`.
+
+### Keeping the picker ready
+
+On macOS, `./install.sh` builds `.build/TabJumpPicker` with the fork's
+window placement code. This leaves RexWeb and its browser tabs running.
+To rebuild just the picker after updating either checkout, run
+`./build-picker.sh && rex config reload`. Reload the config after editing
+the page, its artwork or the picker scripts.
+
+When Rex loads your config, it starts one Node process and a hidden
+WebKit panel. They load the local tab list once. Cmd+J sends the current
+block and client over a private pipe. The panel opens at its last position,
+checks the frontmost Rex window and refreshes the list. Jumps and renames
+use the tab's host, session and window IDs to check the fresh listing.
+Other hosts are queried only when you open the picker.
+
+Closing the picker hides it and cancels outstanding page requests. The
+processes exit when Rex exits or shortly after a config reload. They use
+no login item. Set `warm_web = false` to release the memory between uses.
+The original floating pane still handles remote origins, CLI opens,
+Chromium, and opens while the helper is missing or starting. Attention
+keeps its own pane and takes priority when visible.
+
+For timing, set `TABJUMP_TIMING` in the Rex server's environment to a
+writable log file. The `warm ordered` and `warm focused` lines measure from
+the Node worker receiving the shortcut to the native window ordering and
+keyboard focus calls returning. Neither measures the screen's first pixels.
 
 ![The web panel listing nine tabs in three sessions, with hints on the words that match the typed letters "re"](docs/web-panel.png)
 

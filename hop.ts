@@ -325,6 +325,18 @@ export function addTabs(state: State, tabs: Tab[]): void {
   if (state.message === "No match" && results(state).matches.size) state.message = "";
 }
 
+// The warm picker can receive keys before its fresh listing. Preserve the
+// user's selection across reordered rows. Once hints are visible, freeze
+// their targets for this opening. A rename also owns its original row.
+export function refreshTabs(state: State, tabs: Tab[]): void {
+  if (state.renaming || state.outline || Array.from(state.typed).length >= 2) return;
+  const selected = groupedTabs(state)[state.selected];
+  state.tabs = tabs;
+  const rows = groupedTabs(state);
+  const index = selected ? rows.findIndex(tab => tabKey(tab) === tabKey(selected)) : -1;
+  state.selected = index >= 0 ? index : Math.max(0, rows.findIndex(tab => tab.current));
+}
+
 /** Groups the list by session or by status. */
 export function setGroup(state: State, group: Group): void {
   keepSelected(state, () => (state.group = group));

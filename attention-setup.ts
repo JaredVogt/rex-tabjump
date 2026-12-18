@@ -238,6 +238,7 @@ function main() {
     "attention-web.ts",
     "attention-ui.js",
     "tabjump-web.ts",
+    "warm-picker.ts",
     "remote.lua",
     "panel.html",
     "attention-panel.ts",

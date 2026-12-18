@@ -12,6 +12,7 @@
 --   require("tabjump").setup{
 --     key = "cmd+j",                    -- focus Attention or open the picker
 --     prefer_web = true,                -- use RexWeb when installed
+--     warm_web = true,                  -- keep the local WebKit picker loaded
 --     node = nil,                       -- the node that runs tabjump.ts (22.18 or later); looked for by default
 --     columns = 84,                     -- the panel's width in characters
 --     left = 0.25,                      -- its left edge, as a fraction of the window's width
@@ -92,6 +93,7 @@ local defaults = {
   font_bump = 0,
   web_key = false,
   prefer_web = true,
+  warm_web = true,
   web_width = 900,
   rexweb = HOME .. "/Applications/RexWeb.app",
 }
@@ -299,6 +301,48 @@ function M.setup(opts)
   local has_rexweb = exists(WEB_PANE)
   local graphical = opts.prefer_web and has_rexweb
 
+  -- The config owns the worker. A reload or a config check stops answering
+  -- its pings, so a detached worker never needs a login item or a pid file.
+  local picker = dir .. "/.build/TabJumpPicker"
+  local geometry = { width = opts.web_width, height = opts.height, left = opts.left, top = opts.top }
+  local worker, ready
+  local function start_picker()
+    ready = false
+    local handle
+    handle = rex.exec.start({ opts.node, WEB_SCRIPT, "--warm", picker, rex.json.encode(geometry) }, {
+      stdin = true, detach = true, stderr = false,
+      env = {
+        REX_BIN_DIR = REX:match("^(.*)/[^/]+$") or false,
+        REX_BLOCK = false, REX_SESSION = false, TABJUMP_RETURN = false,
+        TABJUMP_REXWEB = REXWEB_CLI,
+      },
+      stdout = function(bytes)
+        if not handle or handle ~= worker then return end
+        if bytes:find("?", 1, true) then handle:write("pong\n") end
+        if bytes:find("+", 1, true) then ready = true end
+        if bytes:find("-", 1, true) then worker = nil end
+      end,
+    })
+    worker = handle
+  end
+  if opts.warm_web and (graphical or opts.web_key) and has_rexweb and exists(picker)
+      and type(rex.exec) == "table" and rex.exec.start then
+    start_picker()
+  end
+
+  local function show_picker(ctx)
+    if not worker or ctx.server ~= nil or (ctx.origin ~= "key" and ctx.origin ~= "palette")
+        or not ctx.block_id or not ctx.client_id or not ctx.session_id then return false end
+    if not worker:running() then
+      start_picker()
+      return false
+    end
+    if not ready then return false end
+    return worker:write(rex.json.encode{
+      block = ctx.block_id, session = ctx.session_id, client = ctx.client_id,
+    } .. "\n")
+  end
+
   rex.action{
     name = "tabjump_attention",
     title = "Focus Tab Jump Attention",
@@ -325,6 +369,7 @@ function M.setup(opts)
   }
 
   local function open_web(ctx)
+    if show_picker(ctx) then return end
     local g = web_geometry(opts, ctx.block_id)
     local err = open_layer(REX, ctx, {
       bounds = { g.left, g.top, g.width, g.height },

@@ -9,6 +9,7 @@ import {
   HINT_KEYS,
   createState,
   press,
+  refreshTabs,
   renamed,
   setGroup,
   tabKey,
@@ -68,6 +69,22 @@ function type(state: State, keys: string) {
   for (const key of keys) action = press(state, key);
   return action;
 }
+
+test("a warm refresh preserves the first keystroke and follows the selected tab by ID", () => {
+  const state = createState(sample());
+  press(state, "ArrowUp");
+  press(state, "m");
+  const updated = sample();
+  updated.shift();
+  refreshTabs(state, updated);
+  assert.equal(state.typed, "m");
+  assert.equal(state.selected, 0);
+  assert.equal(state.tabs[0].title, "nvim Makefile");
+  press(state, "a");
+  const before = view(state);
+  refreshTabs(state, sample().reverse());
+  assert.deepEqual(view(state), before);
+});
 
 // Every hint on screen, in screen order, with where it sits.
 function hints(v: View): { hint: string; text: string; row: Row }[] {

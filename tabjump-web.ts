@@ -15,6 +15,7 @@ import { createServer, request, type IncomingMessage, type ServerResponse } from
 import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
 import { attachAttention } from "./attention-web.ts";
+import { warmPicker } from "./warm-picker.ts";
 import {
   SELF_BLOCK,
   goBack,
@@ -33,6 +34,7 @@ const PANE =
   process.env.TABJUMP_PANE ??
   join(process.env.HOME ?? "", "Applications/RexWeb.app/Contents/Resources/rexweb-pane");
 const isAttention = process.argv[2] === "--attention";
+const isWarm = process.argv[2] === "--warm";
 const PAGE = join(import.meta.dirname, "panel.html");
 
 // The page's background picture, if there is one: a file named background
@@ -72,7 +74,7 @@ mark("node running");
 
 // Only a page that was handed this path can reach the server.
 const token = randomBytes(16).toString("hex");
-const session = panelSession(SELF_BLOCK).catch(() => "");
+const session = isWarm ? "" : panelSession(SELF_BLOCK).catch(() => "");
 // A passive alert must not contact other hosts or collect unrelated tabs.
 // Only fetch them when the person actually opens All tabs.
 let tabs: Promise<Tab[]>;
@@ -95,7 +97,7 @@ function loadPicker() {
     mark("tabs read from other hosts");
   });
 }
-if (!isAttention) loadPicker();
+if (!isAttention && !isWarm) loadPicker();
 // The list as the page has it: this machine's tabs, then the others once
 // they have arrived. The page names a tab by its place in it.
 const listed = async (): Promise<Tab[]> => [...(await tabs), ...arrived];
@@ -242,7 +244,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       res,
       200,
       "text/html; charset=utf-8",
-      attention ? html.replace("<body>", '<body class="attention" data-live>') : html,
+      attention ? html.replace("<body>", '<body class="attention" data-live>') :
+        isWarm ? html.replace("<body>", "<body data-warm>") : html,
     );
   }
   if (route === "GET background") {
@@ -254,6 +257,11 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   if (route === "GET hop.js") {
     return send(res, 200, "text/javascript", await hopJs);
+  }
+  if (warm) {
+    const id = new URLSearchParams(req.url?.split("?")[1]).get("open");
+    const data = req.method === "POST" ? await body(req) : undefined;
+    return warm(route, id, data, (code, value) => send(res, code, "application/json", JSON.stringify(value)));
   }
   if (route === "GET tabs") {
     if (isAttention) loadPicker();
@@ -315,31 +323,35 @@ const port = await new Promise<number>((resolve) => {
 });
 
 const url = `http://127.0.0.1:${port}/${token}/${TIMING === "" ? "" : "?timing"}`;
+const warm = isWarm ? warmPicker(process.argv[3], url, mark, JSON.parse(process.argv[4] ?? "{}")) : null;
+if (!isWarm) await registerPane();
 
-// Paint this pane the page's colour, so the wait for the web view isn't a flash.
-if (isAttention) process.stdout.write("\x1b[?2004h");
-process.stdout.write("\x1b]11;#0b2e1a\x07\x1b[?25l\x1b[2J\x1b[H");
+async function registerPane() {
+  // Paint this pane the page's colour, so the wait for the web view isn't a flash.
+  if (isAttention) process.stdout.write("\x1b[?2004h");
+  process.stdout.write("\x1b]11;#0b2e1a\x07\x1b[?25l\x1b[2J\x1b[H");
 
-// Registering with RexWeb directly skips the pane holder's start-up, about a
-// tenth of a second.
-const sessionId = await session;
-// Never register an empty session. Let the pane holder resolve it if
-// the first lookup raced the creation of the new floating block.
-const registered = sessionId
-  ? await rexweb("/register", { id: SELF_BLOCK, session: sessionId, url, focus: FOCUS }, 1500)
-  : null;
-if (typeof registered?.id === "string") {
-  mark("registered with RexWeb");
-} else {
-  holder = spawn(PANE, [url], {
-    stdio: "inherit",
-    env: { ...process.env, REX_SESSION: sessionId, REXWEB_FOCUS: FOCUS ? "true" : "false" },
-  });
-  mark("pane holder started");
-  holder.on("error", (err) => {
-    console.error(`tabjump-web: couldn't start rexweb (${err.message}). Is RexWeb installed?`);
-    setTimeout(() => process.exit(1), 4000);
-  });
-  holder.on("exit", () => shutdown(0));
+  // Registering with RexWeb directly skips the pane holder's start-up, about a
+  // tenth of a second.
+  const sessionId = await session;
+  // Never register an empty session. Let the pane holder resolve it if
+  // the first lookup raced the creation of the new floating block.
+  const registered = sessionId
+    ? await rexweb("/register", { id: SELF_BLOCK, session: sessionId, url, focus: FOCUS }, 1500)
+    : null;
+  if (typeof registered?.id === "string") {
+    mark("registered with RexWeb");
+  } else {
+    holder = spawn(PANE, [url], {
+      stdio: "inherit",
+      env: { ...process.env, REX_SESSION: sessionId, REXWEB_FOCUS: FOCUS ? "true" : "false" },
+    });
+    mark("pane holder started");
+    holder.on("error", (err) => {
+      console.error(`tabjump-web: couldn't start rexweb (${err.message}). Is RexWeb installed?`);
+      setTimeout(() => process.exit(1), 4000);
+    });
+    holder.on("exit", () => shutdown(0));
+  }
+  for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) process.on(signal, () => shutdown(0));
 }
-for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) process.on(signal, () => shutdown(0));

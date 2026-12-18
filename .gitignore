@@ -4,3 +4,5 @@ node_modules/
 background.*
 backgrounds/
 .DS_Store
+
+.build/

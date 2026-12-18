@@ -319,11 +319,18 @@
 // All the behaviour (modes, matching, hints) is in hop.ts, shared with the
 // terminal panel and served here with its types stripped. This script only
 // maps keys in and draws the view out.
-import { addTabs, createState, press, renamed, setGroup, statusOf, toggleExpanded, toggleStatus, view } from "./hop.js";
+import { addTabs, createState, press, refreshTabs, renamed, setGroup, statusOf, tabKey, toggleExpanded, toggleStatus, view } from "./hop.js";
 
 const el = (id) => document.getElementById(id);
 const NAMED = new Set(["Escape", "Enter", "Backspace", "Tab", "ArrowUp", "ArrowDown"]);
-const opened = Date.now(); // ages are worked out once, so nothing ticks
+let opened = Date.now(); // ages are worked out once per opening
+const warm = document.body.hasAttribute("data-warm");
+let opening = 0;
+let listing;
+let cached = [];
+let historyKeys;
+let touched = false;
+const endpoint = route => warm ? route + "?open=" + opening : route;
 
 let state = null;  // hop's state, once the tabs have arrived
 let failure = "";  // why there is no state
@@ -502,6 +509,7 @@ function render() {
 
   const pick = (change) => () => {
     if (busy) return;
+    touched = true;
     change();
     render();
   };
@@ -559,22 +567,28 @@ function render() {
 }
 
 async function post(route, data) {
-  const res = await fetch(route, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data ?? {}) });
+  const res = await fetch(endpoint(route), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data ?? {}) });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+  await res.text();
 }
 
-// The server finds a tab by its position in the list it gave out.
-function indexOf(tab) {
-  return state.tabs.findIndex((t) => t.sessionId === tab.sessionId && t.windowId === tab.windowId);
+function target(tab) {
+  if (warm) return { key: tabKey(tab) };
+  return { index: state.tabs.findIndex(t => tabKey(t) === tabKey(tab)) };
 }
 
 // Renames the tab and stays open, with the new name in the list.
 async function name(tab, title) {
+  const current = generation;
   busy = true;
   try {
-    await post("rename", { index: indexOf(tab), title });
+    await post("rename", { ...target(tab), title });
+    if (current !== generation) return;
     renamed(tab, title);
+    const saved = cached.find(t => tabKey(t) === tabKey(tab));
+    if (saved) renamed(saved, title);
   } catch (err) {
+    if (current !== generation) return;
     state.message = `Couldn't rename: ${err.message}`;
   }
   busy = false;
@@ -583,11 +597,12 @@ async function name(tab, title) {
 
 async function go(tab) {
   if (busy || state === null) return;
+  const current = generation;
   busy = true;
   try {
-    const index = indexOf(tab);
-    await post("jump", { index });
+    await post("jump", target(tab));
   } catch (err) {
+    if (current !== generation) return;
     busy = false;
     state.message = `Couldn't jump: ${err.message}`;
     render();
@@ -616,6 +631,7 @@ function onKey(e) {
   const key = keyOf(e);
   if (key === null) return;
   e.preventDefault();
+  touched = true;
   if (state === null) {
     if (key === "Escape") close();
     return;
@@ -635,12 +651,27 @@ picture.onload = () => document.body.classList.add("has-bg");
 picture.src = "background";
 
 let generation = 0;
-function loadPicker() {
+function loadPicker(block) {
   const current = ++generation;
+  listing?.abort();
+  listing = new AbortController();
+  const { signal } = listing;
+  opened = Date.now();
   busy = false;
-  state = null;
+  touched = false;
   failure = "";
-  fetch("tabs")
+  state = null;
+  if (warm && opening && cached.length) {
+    for (const tab of cached) tab.current = tab.blockIds.includes(block);
+    if (cached.some(tab => tab.current)) {
+      state = createState([...cached], historyKeys);
+      render();
+    } else {
+      // Don't accidentally select the first cached row in a brand new tab.
+      el("list").replaceChildren();
+    }
+  }
+  fetch(endpoint("tabs"), { signal })
   .then(async (res) => {
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !Array.isArray(data.tabs)) throw new Error(data.error || `HTTP ${res.status}`);
@@ -648,11 +679,26 @@ function loadPicker() {
   })
   .then((data) => {
     if (current !== generation) return;
-    state = createState(data.tabs, data.history);
-    render();
+    if (warm) {
+      cached = [...data.tabs];
+      historyKeys = data.history;
+    }
+    // Keep a search, a rename, and the hints already under the user's
+    // fingers intact while the background listing finishes.
+    if (!state || !touched) {
+      state = createState(data.tabs, data.history);
+      render();
+    } else if (!busy) {
+      refreshTabs(state, data.tabs);
+      render();
+    }
+    if (warm && !opening) {
+      window.webkit.messageHandlers.picker.postMessage("ready");
+      return;
+    }
     // Tabs on other hosts take a couple of seconds; they join the list
     // when they arrive, and a host that doesn't answer adds none.
-    fetch("more")
+    fetch(endpoint("more"), { signal })
       .then((res) => (res.ok ? res.json() : { tabs: [] }))
       .then((more) => {
         if (generation !== current || !Array.isArray(more.tabs) || more.tabs.length === 0 || busy) return;
@@ -662,12 +708,35 @@ function loadPicker() {
       .catch(() => {});
     if (location.search === "?timing") {
       post("mark", { step: `tabs drawn, visibility ${document.visibilityState}` }).catch(() => {});
-      requestAnimationFrame(() => post("mark", { step: "first frame painted" }).catch(() => {}));
+      requestAnimationFrame(() => {
+        if (current === generation) post("mark", { step: "frame callback after refresh" }).catch(() => {});
+      });
     }
   })
-  .catch((err) => { failure = `Couldn't read the tabs: ${err.message}`; render(); });
+  .catch((err) => {
+    if (current !== generation) return;
+    failure = `Couldn't read the tabs: ${err.message}`;
+    if (state) state.message = failure;
+    render();
+    if (warm && !opening) window.webkit.messageHandlers.picker.postMessage("failed");
+  });
 }
-if (document.body.hasAttribute("data-live")) {
+if (warm) {
+  window.tabjumpShow = (id, block, history) => {
+    opening = id;
+    historyKeys = history;
+    loadPicker(block);
+  };
+  window.tabjumpHide = () => {
+    generation++;
+    listing?.abort();
+    opening = 0;
+    busy = true;
+    state = createState([...cached], historyKeys);
+    render();
+  };
+  loadPicker();
+} else if (document.body.hasAttribute("data-live")) {
   el("return-alerts").hidden = false;
   const {connectAttention} = await import("./attention-ui.js");
   live = connectAttention({post, loadPicker, node, pickerKey: key => onKey({key, preventDefault(){}})});

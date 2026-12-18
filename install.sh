@@ -38,6 +38,10 @@ done
 "$node_bin" -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' ||
   fail "needs Node.js 22.18 or later. $node_bin is $("$node_bin" --version). Upgrade it, or name a newer one with the node option."
 
+if [[ "$(uname -s)" = Darwin ]]; then
+  "$here/build-picker.sh" || echo "Warm picker unavailable. The regular web and terminal panels still work." >&2
+fi
+
 mkdir -p "$config"
 if [ -L "$link" ]; then
   \rm "$link"
