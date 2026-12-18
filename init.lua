@@ -24,6 +24,11 @@
 --                                       -- of the window's width instead
 --     dir = nil,                        -- the folder holding tabjump.ts; found from this file by default
 --     rexweb = "~/Applications/RexWeb.app",  -- where RexWeb is, for the web panel
+--     background = nil,                 -- the web panel's background: a picture (.gif .png
+--                                       -- .jpg .webp), a video (.mp4 .mov) or a GLSL shader
+--                                       -- (.frag .glsl); a path, relative to dir unless it
+--                                       -- starts with / or ~. false for none. Left out, it is
+--                                       -- background.mp4 or background.gif (etc.) in dir.
 --     rex = nil,                        -- the rex command, used to open the panel from a tab on
 --                                       -- another host; looked for by default
 --   }
@@ -298,6 +303,15 @@ function M.setup(opts)
   local rexweb = tostring(opts.rexweb):gsub("^~", HOME)
   local WEB_PANE = rexweb .. "/Contents/Resources/rexweb-pane"
   local REXWEB_CLI = rexweb .. "/Contents/Resources/rexweb"
+  -- The web script's TABJUMP_BACKGROUND: an absolute path, "none", or ""
+  -- to look in dir.
+  local background = ""
+  if opts.background == false then
+    background = "none"
+  elseif type(opts.background) == "string" and opts.background ~= "" then
+    background = opts.background:gsub("^~", HOME)
+    if background:sub(1, 1) ~= "/" then background = dir .. "/" .. background end
+  end
   local has_rexweb = exists(WEB_PANE)
   local graphical = opts.prefer_web and has_rexweb
 
@@ -315,6 +329,7 @@ function M.setup(opts)
         REX_BIN_DIR = REX:match("^(.*)/[^/]+$") or false,
         REX_BLOCK = false, REX_SESSION = false, TABJUMP_RETURN = false,
         TABJUMP_REXWEB = REXWEB_CLI,
+        TABJUMP_BACKGROUND = background,
       },
       stdout = function(bytes)
         if not handle or handle ~= worker then return end
@@ -359,6 +374,7 @@ function M.setup(opts)
           g.pane = WEB_PANE
           g.cli = REXWEB_CLI
           g.art = dir
+          g.background = background
           return g
         end
         local box, columns, rows = bounds(opts, ctx.block_id)
@@ -384,6 +400,7 @@ function M.setup(opts)
               "TABJUMP_CLIENT=" .. ((ctx.origin ~= "cli" and ctx.client_id) or ""),
               "TABJUMP_PANE=" .. WEB_PANE,
               "TABJUMP_REXWEB=" .. REXWEB_CLI,
+              "TABJUMP_BACKGROUND=" .. background,
               opts.node,
               WEB_SCRIPT,
             },

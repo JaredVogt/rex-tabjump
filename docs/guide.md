@@ -107,16 +107,47 @@ Run `rex config check && rex config reload` after editing. If you use
 | `node` | Auto | Path to the Node.js executable that runs the panels. |
 | `rex` | Auto | Path to the local Rex CLI. |
 | `rexweb` | `"~/Applications/RexWeb.app"` | Path to the RexWeb app. |
+| `background` | `nil` | The web panel's background: a picture, video or GLSL shader file. See below. |
 | `dir` | Auto | Folder containing the TabJump scripts. |
 
 TabJump looks for Node in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`
 and `/usr/bin`, in that order, then tries `node` on the PATH.
 
-To add a background, place a file named `background.gif`, `background.png`,
-`background.jpg`, `background.jpeg` or `background.webp` in the checkout.
-Animated GIFs play. A `background.mp4` plays instead as a looping video,
-which costs far less to decode than a GIF; the picture is the fallback if
-the video won't play. To convert a GIF:
+### Backgrounds
+
+The web panel can draw a picture, a looping video or a GLSL shader behind
+the tab list. Name the file with the `background` option, as a path
+relative to the checkout (or starting with `/` or `~`):
+
+```lua
+require("tabjump").setup{ background = "shaders/julia.frag" }
+```
+
+The extension says what the file is:
+
+| Extension | Drawn as |
+|-----------|----------|
+| `.gif` `.png` `.jpg` `.jpeg` `.webp` | A picture. Animated GIFs play. |
+| `.mp4` `.m4v` `.mov` | A muted, looping video. |
+| `.frag` `.glsl` | A shader, drawn on the GPU at 30 frames a second. |
+
+Set `background = false` for none. Without the option, TabJump looks in
+the checkout for `background.mp4`, then `background.gif` (or `.png`,
+`.jpg`, `.jpeg`, `.webp`), which is also the fallback if the video won't
+play.
+
+The panel checks the file each time it opens, so editing it or re-pointing
+a symlink shows on the next open. Changing the option itself needs a Rex
+config reload.
+
+Shaders follow [Shadertoy](https://www.shadertoy.com)'s conventions: define
+`mainImage(out vec4 color, in vec2 pixel)` and read `iResolution`, `iTime`
+and `iFrame`. Shaders that use textures or sound aren't supported.
+[shaders/julia.frag](../shaders/julia.frag) is an example. A shader that
+doesn't compile leaves the plain background and logs the error, with its
+line number, to the web inspector's console.
+
+A video costs far less than an animated GIF to play. To convert one:
 
 ```sh
 ffmpeg -i background.gif -vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p \

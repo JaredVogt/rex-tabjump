@@ -52,6 +52,7 @@ type Placement = {
   pane?: string;
   cli?: string;
   art?: string;
+  background?: string;
 };
 export type LayoutReport = {
   height: number;
@@ -336,6 +337,7 @@ async function open(loc: Location) {
         "TABJUMP_PANE=" + placement.pane,
         "TABJUMP_REXWEB=" + placement.cli,
         "TABJUMP_ART_DIR=" + (placement.art || ""),
+        "TABJUMP_BACKGROUND=" + (placement.background || ""),
         process.execPath,
         join(import.meta.dirname, "tabjump-web.ts"),
         "--attention",

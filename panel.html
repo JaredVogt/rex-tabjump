@@ -45,7 +45,7 @@
     background: #000;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
   }
-  body.has-bg.bg-picture { background: #000 url("background") center / cover no-repeat; }
+  body.has-bg.bg-picture { background: #000 var(--art) center / cover no-repeat; }
   /* background.mp4, when there is one. Behind everything, the tint included. */
   #backdrop { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; pointer-events: none; }
   body.has-bg::before { content: ""; position: fixed; inset: 0; background: var(--tint); pointer-events: none; }
@@ -647,36 +647,151 @@ function onKey(e) {
 }
 
 window.addEventListener("keydown", onKey);
-// The background: background.mp4 as a looping video when the server has
-// one, else the picture. Either shows only once it has loaded, so a missing
-// one leaves the plain green.
-function showPicture() {
-  const picture = new Image();
-  picture.onload = () => document.body.classList.add("has-bg", "bg-picture");
-  picture.src = "background";
+// The background: a looping video, a GLSL shader, or a picture, whichever
+// the server has. It shows only once it has drawn, so a missing or broken
+// one leaves the plain green. The page asks which art there is on every
+// open, so art swapped while the warm picker runs shows without a reload.
+let art = null; // the server's answer the background was built from
+let artGeneration = 0;
+let video = null;
+let shader = null; // { canvas, gl, frame }
+function clearBackground() {
+  artGeneration++;
+  document.body.classList.remove("has-bg", "bg-picture");
+  if (video) {
+    video.pause();
+    video.remove();
+    video.removeAttribute("src");
+    video.load(); // let go of the decoder and the buffered file
+    video = null;
+  }
+  if (shader) {
+    cancelAnimationFrame(shader.frame);
+    shader.canvas.remove();
+    shader.gl.getExtension("WEBGL_lose_context")?.loseContext();
+    shader = null;
+  }
 }
-if (document.body.hasAttribute("data-video")) {
-  const video = document.createElement("video");
-  video.id = "backdrop";
-  video.muted = video.loop = video.playsInline = true;
-  video.preload = "auto";
-  video.setAttribute("aria-hidden", "true");
-  video.onloadeddata = () => document.body.classList.add("has-bg");
-  const play = () => video.play().catch(err => {
+// Shadertoy's conventions, so its shaders paste in: the file defines
+// mainImage and reads iResolution, iTime and iFrame.
+const SHADER_HEAD = `#version 300 es
+precision highp float;
+uniform vec3 iResolution;
+uniform float iTime;
+uniform int iFrame;
+out vec4 tabjumpColor;
+#line 1
+`;
+const SHADER_TAIL = `
+void main() { mainImage(tabjumpColor, gl_FragCoord.xy); tabjumpColor.a = 1.0; }`;
+const SHADER_FPS = 30; // plenty under the tint, and half the work of 60
+async function showShader() {
+  const current = artGeneration;
+  const res = await fetch("background-shader?v=" + encodeURIComponent(art.shader));
+  if (!res.ok) throw new Error(`no shader (${res.status})`);
+  const source = await res.text();
+  if (current !== artGeneration) return;
+  const canvas = document.createElement("canvas");
+  canvas.id = "backdrop";
+  canvas.setAttribute("aria-hidden", "true");
+  const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, powerPreference: "low-power" });
+  if (!gl) throw new Error("no WebGL2");
+  const compile = (type, text) => {
+    const part = gl.createShader(type);
+    gl.shaderSource(part, text);
+    gl.compileShader(part);
+    if (!gl.getShaderParameter(part, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(part));
+    return part;
+  };
+  const program = gl.createProgram();
+  gl.attachShader(program, compile(gl.VERTEX_SHADER, "#version 300 es\nin vec2 p;\nvoid main() { gl_Position = vec4(p, 0.0, 1.0); }"));
+  gl.attachShader(program, compile(gl.FRAGMENT_SHADER, SHADER_HEAD + source + SHADER_TAIL));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  // One triangle that covers the screen.
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const position = gl.getAttribLocation(program, "p");
+  gl.enableVertexAttribArray(position);
+  gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+  const resolution = gl.getUniformLocation(program, "iResolution");
+  const time = gl.getUniformLocation(program, "iTime");
+  const frameNumber = gl.getUniformLocation(program, "iFrame");
+  document.body.prepend(canvas);
+  const started = performance.now();
+  let last = -Infinity;
+  let frames = 0;
+  // Animation frames stop while the page is hidden, so a hidden warm
+  // picker draws nothing.
+  const draw = now => {
+    if (shader?.canvas !== canvas) return;
+    shader.frame = requestAnimationFrame(draw);
+    if (now - last < 1000 / SHADER_FPS - 2) return;
+    last = now;
+    // One shader pixel per CSS pixel: a quarter of the work on a Retina
+    // screen, and the tint hides the softness.
+    const width = canvas.clientWidth, height = canvas.clientHeight;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+      gl.viewport(0, 0, width, height);
+    }
+    gl.uniform3f(resolution, width, height, 1);
+    gl.uniform1f(time, (now - started) / 1000);
+    gl.uniform1i(frameNumber, frames++);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (frames === 1) document.body.classList.add("has-bg");
+  };
+  shader = { canvas, gl, frame: requestAnimationFrame(draw) };
+}
+function showPicture(version) {
+  if (!version) return;
+  const current = artGeneration;
+  const src = "background?v=" + encodeURIComponent(version);
+  const picture = new Image();
+  picture.onload = () => {
+    if (current !== artGeneration) return;
+    document.body.style.setProperty("--art", `url("${src}")`);
+    document.body.classList.add("has-bg", "bg-picture");
+  };
+  picture.src = src;
+}
+function playVideo() {
+  video?.play().catch(err => {
     // Blocked from playing at all: the picture still moves. Anything else
     // (a pause while it was starting) waits for the next play.
-    if (err?.name === "NotAllowedError") { video.remove(); showPicture(); }
+    if (err?.name === "NotAllowedError" && video) { clearBackground(); showPicture(art?.picture); }
   });
-  video.onerror = () => { video.remove(); showPicture(); };
-  video.src = "background-video";
-  document.body.prepend(video);
-  // The warm picker keeps this page loaded while it's hidden; don't decode
-  // frames nobody sees.
-  document.addEventListener("visibilitychange", () => document.hidden ? video.pause() : play());
-  if (!document.hidden) play();
-} else {
-  showPicture();
 }
+function showVideo() {
+  const current = artGeneration;
+  const element = document.createElement("video");
+  element.id = "backdrop";
+  element.muted = element.loop = element.playsInline = true;
+  element.preload = "auto";
+  element.setAttribute("aria-hidden", "true");
+  element.onloadeddata = () => { if (current === artGeneration) document.body.classList.add("has-bg"); };
+  element.onerror = () => { if (current === artGeneration) { clearBackground(); showPicture(art?.picture); } };
+  element.src = "background-video?v=" + encodeURIComponent(art.video);
+  video = element;
+  document.body.prepend(element);
+  if (!document.hidden) playVideo();
+}
+async function refreshBackground() {
+  const found = await fetch("art").then(res => res.text()).catch(() => null);
+  if (found === null || found === art?.text) return;
+  art = { ...JSON.parse(found), text: found };
+  clearBackground();
+  if (art.video) showVideo();
+  // A shader that won't compile leaves the green; the error names its line.
+  else if (art.shader) showShader().catch(err => console.warn("[tabjump] background shader:", err.message));
+  else showPicture(art.picture);
+}
+// The warm picker keeps this page loaded while it's hidden; don't decode
+// frames nobody sees.
+document.addEventListener("visibilitychange", () => document.hidden ? video?.pause() : playVideo());
+void refreshBackground();
 
 let generation = 0;
 function loadPicker(block) {
@@ -754,6 +869,7 @@ if (warm) {
     opening = id;
     historyKeys = history;
     loadPicker(block);
+    void refreshBackground();
   };
   window.tabjumpHide = () => {
     generation++;

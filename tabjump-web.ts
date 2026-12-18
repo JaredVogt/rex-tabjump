@@ -9,8 +9,8 @@
 
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, createReadStream, readdirSync, existsSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { appendFileSync, createReadStream, existsSync } from "node:fs";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
@@ -37,22 +37,56 @@ const isAttention = process.argv[2] === "--attention";
 const isWarm = process.argv[2] === "--warm";
 const PAGE = join(import.meta.dirname, "panel.html");
 
-// The page's background, if there is one, beside this script: background.mp4
-// plays as a looping video, and a file named background with an image
-// extension is the picture used without one, or if the video won't play.
-// Animated GIFs play too, but decoding one costs far more than a video.
-const IMAGE_TYPES: Record<string, string> = {
-  gif: "image/gif",
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  webp: "image/webp",
+// The page's background. The `background` option in init.lua arrives as
+// TABJUMP_BACKGROUND: a file's absolute path, or "none". Its extension says
+// what it is: a picture, a looping video, or a GLSL shader the page draws
+// with WebGL. Without the option, the page looks beside this script:
+// background.mp4 plays as a video, and a file named background with a
+// picture's extension is used without one, or if the video won't play.
+const ART_TYPES: Record<string, { kind: ArtKind; type: string }> = {
+  gif: { kind: "picture", type: "image/gif" },
+  png: { kind: "picture", type: "image/png" },
+  jpg: { kind: "picture", type: "image/jpeg" },
+  jpeg: { kind: "picture", type: "image/jpeg" },
+  webp: { kind: "picture", type: "image/webp" },
+  mp4: { kind: "video", type: "video/mp4" },
+  m4v: { kind: "video", type: "video/mp4" },
+  mov: { kind: "video", type: "video/quicktime" },
+  frag: { kind: "shader", type: "text/plain; charset=utf-8" },
+  glsl: { kind: "shader", type: "text/plain; charset=utf-8" },
 };
+type ArtKind = "picture" | "video" | "shader";
+type ArtFile = { path: string; type: string; version: string };
 const artwork = process.env.TABJUMP_ART_DIR;
 const imageDir = artwork && existsSync(artwork) ? artwork : import.meta.dirname;
-const artFiles = readdirSync(imageDir);
-const BACKGROUND = artFiles.find((name) => /^background\.(gif|png|jpe?g|webp)$/i.test(name));
-const BACKGROUND_VIDEO = artFiles.find((name) => /^background\.mp4$/i.test(name));
+const configuredArt = process.env.TABJUMP_BACKGROUND ?? "";
+
+async function artFile(path: string): Promise<[ArtKind, ArtFile] | undefined> {
+  const known = ART_TYPES[path.split(".").pop()?.toLowerCase() ?? ""];
+  const info = await stat(path).catch(() => null);
+  if (known === undefined || info === null) return undefined;
+  return [known.kind, { path, type: known.type, version: `${info.ino}-${info.size}-${info.mtimeMs}` }];
+}
+
+// Looked up afresh each time the page asks, so art added, removed or
+// re-pointed (the files are often symlinks) shows on the next open, even in
+// the warm picker, which stays running. The version changes with the file.
+async function findArt(): Promise<Partial<Record<ArtKind, ArtFile>>> {
+  if (configuredArt === "none") return {};
+  if (configuredArt !== "") {
+    const found = await artFile(configuredArt);
+    return found === undefined ? {} : { [found[0]]: found[1] };
+  }
+  const names = await readdir(imageDir).catch((): string[] => []);
+  const picture = names.find((name) => /^background\.(gif|png|jpe?g|webp)$/i.test(name));
+  const video = names.find((name) => /^background\.mp4$/i.test(name));
+  const art: Partial<Record<ArtKind, ArtFile>> = {};
+  for (const name of [picture, video]) {
+    const found = name === undefined ? undefined : await artFile(join(imageDir, name));
+    if (found !== undefined) art[found[0]] = found[1];
+  }
+  return art;
+}
 const HOP = join(import.meta.dirname, "hop.ts");
 
 // stripTypeScriptTypes is experimental and says so on stderr, which is this
@@ -267,25 +301,32 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   if (route === "GET ") {
     const html = await readFile(PAGE, "utf8");
-    const attributes = [
-      attention ? 'class="attention" data-live' : isWarm ? "data-warm" : "",
-      BACKGROUND_VIDEO === undefined ? "" : "data-video",
-    ].filter((attribute) => attribute !== "");
     return send(
       res,
       200,
       "text/html; charset=utf-8",
-      attributes.length === 0 ? html : html.replace("<body>", `<body ${attributes.join(" ")}>`),
+      attention ? html.replace("<body>", '<body class="attention" data-live>') :
+        isWarm ? html.replace("<body>", "<body data-warm>") : html,
     );
   }
-  if (route === "GET background") {
-    if (BACKGROUND === undefined) return send(res, 404, "text/plain", "no background");
-    const type = IMAGE_TYPES[BACKGROUND.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
-    return sendFile(req, res, join(imageDir, BACKGROUND), type);
+  if (route === "GET art") {
+    const { picture, video, shader } = await findArt();
+    return send(
+      res,
+      200,
+      "application/json",
+      JSON.stringify({ picture: picture?.version, video: video?.version, shader: shader?.version }),
+    );
   }
-  if (route === "GET background-video") {
-    if (BACKGROUND_VIDEO === undefined) return send(res, 404, "text/plain", "no background");
-    return sendFile(req, res, join(imageDir, BACKGROUND_VIDEO), "video/mp4");
+  const artRoutes: Record<string, ArtKind> = {
+    "GET background": "picture",
+    "GET background-video": "video",
+    "GET background-shader": "shader",
+  };
+  if (Object.hasOwn(artRoutes, route)) {
+    const file = (await findArt())[artRoutes[route]];
+    if (file === undefined) return send(res, 404, "text/plain", "no background");
+    return sendFile(req, res, file.path, file.type);
   }
   if (route === "GET hop.js") {
     return send(res, 200, "text/javascript", await hopJs);
