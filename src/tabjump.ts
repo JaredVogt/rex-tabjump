@@ -4,8 +4,8 @@
 // the hint that appears on it. The behaviour lives in ./hop.ts, shared with
 // the web panel; this file reads keys and draws.
 //
-// Opened by the `tabjump_open` action in ./init.lua. Run it by hand with
-// `node tabjump.ts --list` to print the rows without the panel.
+// Opened by the `tabjump_open` action in ../init.lua. Run it by hand with
+// `node src/tabjump.ts --list` to print the rows without the panel.
 
 import { charWidth, clip, clipStyled, shown, tail, widthOf } from "./terminal.ts";
 import { addTabs, createState, press, renamed, view, type Segment, type State } from "./hop.ts";

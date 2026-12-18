@@ -30,10 +30,10 @@ Use this to jump to a tab and answer any prompts there. It uses terminal
 bells and [Rex program status](https://www.superlogical.com/rex/docs/build/program-status).
 
 ```sh
-node attention-setup.ts init --status-only
-node attention-setup.ts install
+node src/attention-setup.ts init --status-only
+node src/attention-setup.ts install
 rex config reload
-node attention-setup.ts status
+node src/attention-setup.ts status
 ```
 
 ### Alerts with inline replies
@@ -43,15 +43,15 @@ Codex permissions, and status alerts for Antigravity. Review the generated
 file before installing the hooks.
 
 ```sh
-node attention-setup.ts init
+node src/attention-setup.ts init
 ```
 
 After reviewing `~/.config/rex-tabjump/attention.json`, run the following.
 
 ```sh
-node attention-setup.ts install
+node src/attention-setup.ts install
 rex config reload
-node attention-setup.ts status
+node src/attention-setup.ts status
 ```
 
 The installer syncs TabJump's hook entries with the config. It saves a
@@ -122,7 +122,7 @@ terminal and Antigravity process.
 
 The config lives in `~/.config/rex-tabjump/attention.json`, or under
 `$XDG_CONFIG_HOME/rex-tabjump/` if set. The listener and hooks read edits
-live. Run `node attention-setup.ts install` again after changing which hooks
+live. Run `node src/attention-setup.ts install` again after changing which hooks
 are enabled so each agent's settings match.
 
 ```json
@@ -191,15 +191,15 @@ questions, permission requests and sign-in alerts through. Set
 reply when its corresponding status alert is muted. To keep alerts but
 answer in the agent's tab, set that agent's mode to `"status"`. To mute
 both its program status and hooks, use `"off"`. Run
-`node attention-setup.ts install` after changing hook settings.
+`node src/attention-setup.ts install` after changing hook settings.
 
 ## Update or remove Attention
 
 The service runs a private copy of the scripts. After updating the checkout,
-run `node attention-setup.ts install` to refresh that copy. The listener log,
+run `node src/attention-setup.ts install` to refresh that copy. The listener log,
 settings backups, scripts and private socket live under
 `~/.local/state/rex-tabjump/attention/`.
 
-Run `node attention-setup.ts uninstall` to stop the service and remove its
+Run `node src/attention-setup.ts uninstall` to stop the service and remove its
 login item and TabJump hook entries. This leaves the regular picker, config
 and backups in place.

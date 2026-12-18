@@ -91,7 +91,7 @@ and press **Enter**. If the picker doesn't open or the jump fails,
 
 After editing `init.lua`, run `rex config check && rex config reload`.
 Attention reads alert filters live. If you change which hooks are enabled,
-run `node attention-setup.ts install` from the TabJump folder to sync them.
+run `node src/attention-setup.ts install` from the TabJump folder to sync them.
 New to Attention? Start with the [setup guide](docs/attention.md#setup).
 
 ## Shortcuts

@@ -2,7 +2,7 @@
 // tabjump-web: the same tab jumper as tabjump.ts, drawn as a web page in a
 // rexweb pane.
 //
-// Opened by the `tabjump_web_open` action in ./init.lua, as the program of a
+// Opened by the `tabjump_web_open` action in ../init.lua, as the program of a
 // floating pane. It serves panel.html and the tab list on a local port, then
 // asks RexWeb to draw that page over this pane. When the page asks to jump
 // or close, it does so and exits, which closes the pane.
@@ -13,7 +13,7 @@ import { appendFileSync, createReadStream, existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { attachAttention } from "./attention-web.ts";
 import { warmPicker } from "./warm-picker.ts";
 import {
@@ -40,8 +40,8 @@ const PAGE = join(import.meta.dirname, "panel.html");
 // The page's background. The `background` option in init.lua arrives as
 // TABJUMP_BACKGROUND: a file's absolute path, or "none". Its extension says
 // what it is: a picture, a looping video, or a GLSL shader the page draws
-// with WebGL. Without the option, the page looks beside this script:
-// background.mp4 plays as a video, and a file named background with a
+// with WebGL. Without the option, the page looks in TABJUMP_ART_DIR, or else
+// the checkout, the folder above this script: background.mp4 plays as a video, and a file named background with a
 // picture's extension is used without one, or if the video won't play.
 const ART_TYPES: Record<string, { kind: ArtKind; type: string }> = {
   gif: { kind: "picture", type: "image/gif" },
@@ -58,7 +58,7 @@ const ART_TYPES: Record<string, { kind: ArtKind; type: string }> = {
 type ArtKind = "picture" | "video" | "shader";
 type ArtFile = { path: string; type: string; version: string };
 const artwork = process.env.TABJUMP_ART_DIR;
-const imageDir = artwork && existsSync(artwork) ? artwork : import.meta.dirname;
+const imageDir = artwork && existsSync(artwork) ? artwork : dirname(import.meta.dirname);
 const configuredArt = process.env.TABJUMP_BACKGROUND ?? "";
 
 async function artFile(path: string): Promise<[ArtKind, ArtFile] | undefined> {

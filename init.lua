@@ -13,7 +13,7 @@
 --     key = "cmd+j",                    -- focus Attention or open the picker
 --     prefer_web = true,                -- use RexWeb when installed
 --     warm_web = true,                  -- keep the local WebKit picker loaded
---     node = nil,                       -- the node that runs tabjump.ts (22.18 or later); looked for by default
+--     node = nil,                       -- the node that runs src/tabjump.ts (22.18 or later); looked for by default
 --     columns = 84,                     -- the panel's width in characters
 --     left = 0.25,                      -- its left edge, as a fraction of the window's width
 --     top = 0.12,                       -- its top edge, as a fraction of the window's height
@@ -22,7 +22,7 @@
 --     web_key = false,                  -- optional separate shortcut for the web picker
 --     web_width = 900,                  -- the web panel's width in pixels; 1 or less is a fraction
 --                                       -- of the window's width instead
---     dir = nil,                        -- the folder holding tabjump.ts; found from this file by default
+--     dir = nil,                        -- the TabJump checkout; found from this file by default
 --     rexweb = "~/Applications/RexWeb.app",  -- where RexWeb is, for the web panel
 --     background = nil,                 -- the web panel's background: a picture (.gif .png
 --                                       -- .jpg .webp), a video (.mp4 .mov) or a GLSL shader
@@ -33,8 +33,8 @@
 --                                       -- another host; looked for by default
 --   }
 --
--- The terminal panel is tabjump.ts. The web panel is tabjump-web.ts, which
--- serves panel.html into a rexweb pane; restyle it by editing panel.html.
+-- The terminal panel is src/tabjump.ts. The web panel is src/tabjump-web.ts, which
+-- serves src/panel.html into a rexweb pane; restyle it by editing that file.
 
 local M = {}
 
@@ -295,8 +295,8 @@ function M.setup(opts)
     if opts[k] == nil then opts[k] = v end
   end
   local dir = opts.dir or DIR
-  local SCRIPT = dir .. "/tabjump.ts"
-  local WEB_SCRIPT = dir .. "/tabjump-web.ts"
+  local SCRIPT = dir .. "/src/tabjump.ts"
+  local WEB_SCRIPT = dir .. "/src/tabjump-web.ts"
   M.dir = dir
   if opts.node == nil then opts.node = find_node() end
   local REX = opts.rex or find_rex()

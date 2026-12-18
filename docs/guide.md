@@ -108,7 +108,7 @@ Run `rex config check && rex config reload` after editing. If you use
 | `rex` | Auto | Path to the local Rex CLI. |
 | `rexweb` | `"~/Applications/RexWeb.app"` | Path to the RexWeb app. |
 | `background` | `nil` | The web panel's background: a picture, video or GLSL shader file. See below. |
-| `dir` | Auto | Folder containing the TabJump scripts. |
+| `dir` | Auto | The TabJump checkout (the folder holding `init.lua`). |
 
 TabJump looks for Node in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`
 and `/usr/bin`, in that order, then tries `node` on the PATH.
@@ -155,12 +155,12 @@ ffmpeg -i background.gif -vf scale=out_color_matrix=bt709:out_range=tv,format=yu
   -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -an background.mp4
 ```
 
-The web styles live in [panel.html](../panel.html).
+The web styles live in [panel.html](../src/panel.html).
 Reload the Rex config after editing the page, scripts or artwork.
 
 ## Keeping the picker ready
 
-The macOS installer builds `.build/TabJumpPicker` from [Picker.swift](../Picker.swift)
+The macOS installer builds `.build/TabJumpPicker` from [Picker.swift](../src/Picker.swift)
 and the RexWeb fork's window placement code. The helper runs separately
 from your RexWeb browser panes.
 
@@ -216,17 +216,17 @@ pnpm test
 pnpm typecheck
 ```
 
-Run `node tabjump.ts --list` to print the tab list without opening a picker.
+Run `node src/tabjump.ts --list` to print the tab list without opening a picker.
 To measure preloading and reopens, set `TABJUMP_TIMING` in the Rex server's
 environment to a writable log path. The `warm ordered` and `warm focused`
 timings start when Node receives the shortcut. They end when the window
 ordering and keyboard focus calls return. Screen presentation happens separately.
 
 - [init.lua](../init.lua) registers the picker, web and Attention actions.
-- [hop.ts](../hop.ts) handles selection and hints for both renderers.
-- [tabs.ts](../tabs.ts) reads tabs, switches sessions and renames tabs.
-- [tabjump.ts](../tabjump.ts) draws the terminal picker.
-- [tabjump-web.ts](../tabjump-web.ts) serves [panel.html](../panel.html).
-  [warm-picker.ts](../warm-picker.ts) connects the worker and the native panel.
-- [attention-web.ts](../attention-web.ts) connects the listener to
-  [attention-ui.js](../attention-ui.js).
+- [hop.ts](../src/hop.ts) handles selection and hints for both renderers.
+- [tabs.ts](../src/tabs.ts) reads tabs, switches sessions and renames tabs.
+- [tabjump.ts](../src/tabjump.ts) draws the terminal picker.
+- [tabjump-web.ts](../src/tabjump-web.ts) serves [panel.html](../src/panel.html).
+  [warm-picker.ts](../src/warm-picker.ts) connects the worker and the native panel.
+- [attention-web.ts](../src/attention-web.ts) connects the listener to
+  [attention-ui.js](../src/attention-ui.js).
