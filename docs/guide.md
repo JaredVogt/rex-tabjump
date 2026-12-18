@@ -114,7 +114,17 @@ and `/usr/bin`, in that order, then tries `node` on the PATH.
 
 To add a background, place a file named `background.gif`, `background.png`,
 `background.jpg`, `background.jpeg` or `background.webp` in the checkout.
-Animated GIFs play. The web styles live in [panel.html](../panel.html).
+Animated GIFs play. A `background.mp4` plays instead as a looping video,
+which costs far less to decode than a GIF; the picture is the fallback if
+the video won't play. To convert a GIF:
+
+```sh
+ffmpeg -i background.gif -vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p \
+  -c:v hevc_videotoolbox -tag:v hvc1 -b:v 1M \
+  -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -an background.mp4
+```
+
+The web styles live in [panel.html](../panel.html).
 Reload the Rex config after editing the page, scripts or artwork.
 
 ## Keeping the picker ready

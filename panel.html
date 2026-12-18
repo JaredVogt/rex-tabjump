@@ -42,9 +42,12 @@
     --card-line: rgba(255, 255, 255, 0.34);
     --card-head: rgba(255, 255, 255, 0.2);
     --card-bg: rgba(0, 0, 0, 0.22);
-    background: #000 url("background") center / cover no-repeat;
+    background: #000;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
   }
+  body.has-bg.bg-picture { background: #000 url("background") center / cover no-repeat; }
+  /* background.mp4, when there is one. Behind everything, the tint included. */
+  #backdrop { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; pointer-events: none; }
   body.has-bg::before { content: ""; position: fixed; inset: 0; background: var(--tint); pointer-events: none; }
   body.has-bg > * { position: relative; }
   body.has-bg .chip, body.has-bg .host { text-shadow: none; }
@@ -644,11 +647,36 @@ function onKey(e) {
 }
 
 window.addEventListener("keydown", onKey);
-// Use the background picture only once it has loaded, so a missing one
-// leaves the plain green.
-const picture = new Image();
-picture.onload = () => document.body.classList.add("has-bg");
-picture.src = "background";
+// The background: background.mp4 as a looping video when the server has
+// one, else the picture. Either shows only once it has loaded, so a missing
+// one leaves the plain green.
+function showPicture() {
+  const picture = new Image();
+  picture.onload = () => document.body.classList.add("has-bg", "bg-picture");
+  picture.src = "background";
+}
+if (document.body.hasAttribute("data-video")) {
+  const video = document.createElement("video");
+  video.id = "backdrop";
+  video.muted = video.loop = video.playsInline = true;
+  video.preload = "auto";
+  video.setAttribute("aria-hidden", "true");
+  video.onloadeddata = () => document.body.classList.add("has-bg");
+  const play = () => video.play().catch(err => {
+    // Blocked from playing at all: the picture still moves. Anything else
+    // (a pause while it was starting) waits for the next play.
+    if (err?.name === "NotAllowedError") { video.remove(); showPicture(); }
+  });
+  video.onerror = () => { video.remove(); showPicture(); };
+  video.src = "background-video";
+  document.body.prepend(video);
+  // The warm picker keeps this page loaded while it's hidden; don't decode
+  // frames nobody sees.
+  document.addEventListener("visibilitychange", () => document.hidden ? video.pause() : play());
+  if (!document.hidden) play();
+} else {
+  showPicture();
+}
 
 let generation = 0;
 function loadPicker(block) {

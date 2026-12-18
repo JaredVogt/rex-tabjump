@@ -10,7 +10,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, createReadStream, readdirSync, existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
@@ -37,8 +37,10 @@ const isAttention = process.argv[2] === "--attention";
 const isWarm = process.argv[2] === "--warm";
 const PAGE = join(import.meta.dirname, "panel.html");
 
-// The page's background picture, if there is one: a file named background
-// with an image extension, beside this script. Animated GIFs play.
+// The page's background, if there is one, beside this script: background.mp4
+// plays as a looping video, and a file named background with an image
+// extension is the picture used without one, or if the video won't play.
+// Animated GIFs play too, but decoding one costs far more than a video.
 const IMAGE_TYPES: Record<string, string> = {
   gif: "image/gif",
   png: "image/png",
@@ -48,7 +50,9 @@ const IMAGE_TYPES: Record<string, string> = {
 };
 const artwork = process.env.TABJUMP_ART_DIR;
 const imageDir = artwork && existsSync(artwork) ? artwork : import.meta.dirname;
-const BACKGROUND = readdirSync(imageDir).find((name) => /^background\.(gif|png|jpe?g|webp)$/i.test(name));
+const artFiles = readdirSync(imageDir);
+const BACKGROUND = artFiles.find((name) => /^background\.(gif|png|jpe?g|webp)$/i.test(name));
+const BACKGROUND_VIDEO = artFiles.find((name) => /^background\.mp4$/i.test(name));
 const HOP = join(import.meta.dirname, "hop.ts");
 
 // stripTypeScriptTypes is experimental and says so on stderr, which is this
@@ -195,6 +199,29 @@ function send(res: ServerResponse, status: number, type: string, body: string): 
   res.end(body);
 }
 
+// A file, or the one byte range asked for: WebKit plays a video only from a
+// server that answers range requests.
+async function sendFile(req: IncomingMessage, res: ServerResponse, file: string, type: string): Promise<void> {
+  const { size } = await stat(file);
+  const headers = { "content-type": type, "cache-control": "no-store", "accept-ranges": "bytes" };
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");
+  if (range === null || (range[1] === "" && range[2] === "")) {
+    res.writeHead(200, { ...headers, "content-length": size });
+    createReadStream(file).pipe(res);
+    return;
+  }
+  // "bytes=-N" asks for the last N bytes; "bytes=N-" for everything from N.
+  const start = range[1] === "" ? Math.max(0, size - Number(range[2])) : Number(range[1]);
+  const end = range[1] === "" || range[2] === "" ? size - 1 : Math.min(Number(range[2]), size - 1);
+  if (start > end) {
+    res.writeHead(416, { ...headers, "content-range": `bytes */${size}` });
+    res.end();
+    return;
+  }
+  res.writeHead(206, { ...headers, "content-range": `bytes ${start}-${end}/${size}`, "content-length": end - start + 1 });
+  createReadStream(file, { start, end }).pipe(res);
+}
+
 async function body(req: IncomingMessage): Promise<unknown> {
   let text = "";
   for await (const chunk of req) text += String(chunk);
@@ -240,20 +267,25 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   if (route === "GET ") {
     const html = await readFile(PAGE, "utf8");
+    const attributes = [
+      attention ? 'class="attention" data-live' : isWarm ? "data-warm" : "",
+      BACKGROUND_VIDEO === undefined ? "" : "data-video",
+    ].filter((attribute) => attribute !== "");
     return send(
       res,
       200,
       "text/html; charset=utf-8",
-      attention ? html.replace("<body>", '<body class="attention" data-live>') :
-        isWarm ? html.replace("<body>", "<body data-warm>") : html,
+      attributes.length === 0 ? html : html.replace("<body>", `<body ${attributes.join(" ")}>`),
     );
   }
   if (route === "GET background") {
     if (BACKGROUND === undefined) return send(res, 404, "text/plain", "no background");
     const type = IMAGE_TYPES[BACKGROUND.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
-    res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
-    createReadStream(join(imageDir, BACKGROUND)).pipe(res);
-    return;
+    return sendFile(req, res, join(imageDir, BACKGROUND), type);
+  }
+  if (route === "GET background-video") {
+    if (BACKGROUND_VIDEO === undefined) return send(res, 404, "text/plain", "no background");
+    return sendFile(req, res, join(imageDir, BACKGROUND_VIDEO), "video/mp4");
   }
   if (route === "GET hop.js") {
     return send(res, 200, "text/javascript", await hopJs);

@@ -50,6 +50,8 @@ test("one worker preloads locally, reuses the page, and scopes actions to the cu
     env: {
       PATH: process.env.PATH, HOME: dir, REX_BIN_DIR: dir, REX_BLOCK: "block:b",
       TABJUMP_REXWEB: executable("web", "echo '{}'"),
+      // No background art: the checkout's own, if any, changes the page.
+      TABJUMP_ART_DIR: dir,
     },
     signal: t.signal,
   });
