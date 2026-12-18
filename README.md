@@ -2,8 +2,13 @@
 
 Jump to any tab in [Rex](https://www.superlogical.com/rex), even in another
 session or on another host. Press **Cmd+J** and type two consecutive
-letters from the tab's name. A single match opens
-immediately. If several tabs match, press the yellow letter on the one you want.
+letters from the tab's name. A single match opens immediately. If several
+tabs match, press the yellow letter on the one you want.
+
+Know the session but forgot the tab name? Press **Cmd+J twice** in Rex to
+[browse sessions](#browse-sessions) in the web picker. On Mac, optional
+[agent alerts](#attention-in-rex-for-mac) bring up TabJump automatically
+when a job finishes or an agent needs an answer.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/web-panel.png">
@@ -14,7 +19,7 @@ In this example, `re` finds three tabs. The yellow `s` replaces the first
 letter of **Release notes**. Press `s` to jump there, then **Cmd+J** and
 `9` to jump back.
 
-[Install](#install) · [Shortcuts](#shortcuts) · [Settings and troubleshooting](docs/guide.md) · [Attention](docs/attention.md)
+[Install](#install) · [Configuration](#configuration) · [Shortcuts](#shortcuts) · [Browse sessions](#browse-sessions) · [Agent alerts](#attention-in-rex-for-mac) · [Troubleshooting](docs/guide.md#troubleshooting)
 
 ## Install
 
@@ -77,11 +82,24 @@ With two or more tabs open in Rex, press **Cmd+J**, select another tab with **�
 and press **Enter**. If the picker doesn't open or the jump fails,
 [check the installation](docs/guide.md#troubleshooting).
 
+## Configuration
+
+| Default file | What to change |
+| --- | --- |
+| `~/.config/rex/init.lua` | Edit `require("tabjump").setup{...}` for [shortcuts, panel size, backgrounds and preloading](docs/guide.md#options). |
+| `~/.config/rex-tabjump/attention.json` | Choose [which alerts appear](docs/attention.md#alert-types) and [which agents can offer inline replies](docs/attention.md#configuration). Only needed for custom Attention settings. |
+
+After editing `init.lua`, run `rex config check && rex config reload`.
+Attention reads alert filters live. If you change which hooks are enabled,
+run `node attention-setup.ts install` from the TabJump folder to sync them.
+New to Attention? Start with the [setup guide](docs/attention.md#setup).
+
 ## Shortcuts
 
 | Keys | What happens |
 | --- | --- |
-| **Cmd+J** | Open the picker. Press it again in the web picker to [browse sessions](docs/guide.md#session-outline). |
+| **Cmd+J** | Open the picker, or focus the [alert queue](#attention-in-rex-for-mac) if it's visible. |
+| **Cmd+J** again in the web picker | Show [just the sessions](#browse-sessions). Press a session's yellow key to expand its tabs. |
 | Two letters | Find adjacent letters anywhere in a word, ignoring case. Session names and status labels match too. |
 | **↑** / **↓** or **Ctrl+P** / **Ctrl+N** | Move the selection. **Enter** opens it. |
 | **9** | Jump back while the search is empty. Repeat **Cmd+J**, **9** to switch between two tabs. |
@@ -89,6 +107,44 @@ and press **Enter**. If the picker doesn't open or the jump fails,
 | **Ctrl+R** | Rename the selected tab without leaving the picker. **Enter** saves. |
 | **Backspace** | Undo a search character or remove a filter. |
 | **Esc** | Enter move mode so hints select a tab for inspection. Press **Esc** again with an empty search to close. |
+
+## Browse sessions
+
+Press **Cmd+J** to open the web picker, then **Cmd+J** again to hide
+the tabs. You'll see just the session names, tab counts and yellow keys.
+
+![The session outline with docs expanded to show Release notes and Site build. Checkout and api stay collapsed.](docs/outline.png)
+
+In this example, press **s** to expand **docs**. Only its two tabs appear.
+Press **g** to jump to **Release notes**, or **s** again to collapse **docs**.
+You can expand several sessions at once. Their keys stay the same.
+
+You can also click a session heading to expand or collapse it. Press
+**Cmd+J** or **Esc** to return to the full tab list.
+
+## Attention in Rex for Mac
+
+With **Attention** enabled, TabJump pops up automatically when an agent
+in another local tab finishes a task, asks a question, requests permission,
+needs you to sign in or reports an error. Terminal bells also trigger alerts.
+You can keep typing in your current pane until you're ready to respond.
+
+![The Attention queue shows a completed Codex site build and a Claude Code request to run the cart tests.](docs/attention.png)
+
+While the queue is visible, **Cmd+J** focuses it. In the example above,
+press **a** to see the completed build or **s** to jump straight to the
+pane asking for permission. Visiting a tab clears its alerts.
+
+- **Esc** returns the keyboard to your terminal and leaves the queue open.
+- **All tabs** opens the web picker while alerts are pending. Click
+  **Attention** or press **Cmd+J** to return to the queue.
+- **Inline replies** require agent hooks. The example shows **n** to deny
+  the command and **y** to allow it once. Claude Code can also show
+  two-choice questions you can answer right in the panel.
+
+Attention is optional and runs at login once installed. Choose
+[alerts only](docs/attention.md#alerts-only) to answer prompts in their
+original tabs, or [enable inline replies](docs/attention.md#alerts-with-inline-replies).
 
 ## The web panel
 
@@ -100,12 +156,5 @@ opens and refreshes the list in the background. Tabs on
 To use the terminal picker even with RexWeb installed, change your setup
 line to `require("tabjump").setup{ prefer_web = false }`.
 [See all options](docs/guide.md#options), including how to turn off preloading.
-
-## Attention in Rex for Mac
-
-[Attention](docs/attention.md) is optional. It brings bells, completed jobs,
-errors and requests from other tabs into one queue. While alerts are visible,
-**Cmd+J** focuses the queue. Choose a letter to jump to the pane that reported
-it, or click **All tabs** in the web panel to open the picker.
 
 [Update or uninstall](docs/guide.md#update-or-uninstall) · [Development](docs/guide.md#development) · [MIT license](LICENSE)

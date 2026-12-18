@@ -1,6 +1,6 @@
 # Attention in Rex for Mac
 
-[Back to TabJump](../README.md) · [Setup](#setup) · [Keys](#keys) · [Configuration](#configuration) · [Uninstall](#update-or-remove-attention)
+[Back to TabJump](../README.md) · [Setup](#setup) · [Keys](#keys) · [Configuration](#configuration) · [Alert types](#alert-types) · [Uninstall](#update-or-remove-attention)
 
 Attention collects alerts from other tabs on your local Rex server. A bell,
 a finished job, an error or a program waiting for input can open the queue
@@ -142,7 +142,7 @@ are enabled so each agent's settings match.
 | `mode` | Default for agents without overrides. Use `status` for alerts only or `hooks` for replies. |
 | `agents` | Override each agent with `hooks`, `status`, `off` or an object like those above. `off` mutes both hooks and direct status alerts for that agent. Aliases include `claude` and `agy`. |
 | `autoMode` | `defer` skips permission hooks during automatic approval. `intercept` offers the prompt anyway. Each agent can override this setting. |
-| `status` | Set to `false` to disable direct notices, or filter individual kinds with an object such as `{ "bell": false, "done": false }`. |
+| `status` | Choose which [alert types](#alert-types) to show from Rex program status and terminal bells. |
 
 Automatic modes include Claude Code's `auto`, `bypassPermissions` and
 `dontAsk`, Codex's `approvals_reviewer = "auto_review"` or
@@ -155,6 +155,43 @@ TabJump hooks, or pass `--claude` / `--no-claude`, `--codex` / `--no-codex`
 or `--antigravity` / `--no-antigravity` to `install`. These flags leave
 the JSON config unchanged. For lasting changes, edit the file first.
 Without a config or flags, `install` leaves existing hook entries alone.
+
+### Alert types
+
+All seven types are enabled by default. To silence completion notices and
+terminal bells while keeping questions and errors, add this top-level
+`status` setting alongside `mode` and `agents` in `attention.json`.
+
+```json
+{
+  "status": {
+    "done": false,
+    "bell": false
+  }
+}
+```
+
+Omitted types stay enabled. Changes apply to new alerts as soon as you save.
+
+| Key | Panel label | When it appears |
+| --- | --- | --- |
+| `done` | Done | A program reports that its task finished. |
+| `error` | Error | A program reports an error. |
+| `question` | Has a question | An agent is waiting for an answer. |
+| `permission` | Needs permission | An agent is waiting for approval. |
+| `auth` | Sign in | A program needs you to authenticate. |
+| `blocked` | Waiting | A program is waiting without specifying a question, permission request or sign-in. |
+| `bell` | Terminal bell | A terminal in another tab rings its bell. |
+
+Each key works independently. For example, `"blocked": false` still lets
+questions, permission requests and sign-in alerts through. Set
+`"status": false` to silence all seven types.
+
+**Inline replies have separate controls.** An agent hook can still offer a
+reply when its corresponding status alert is muted. To keep alerts but
+answer in the agent's tab, set that agent's mode to `"status"`. To mute
+both its program status and hooks, use `"off"`. Run
+`node attention-setup.ts install` after changing hook settings.
 
 ## Update or remove Attention
 
