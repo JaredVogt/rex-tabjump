@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import {
   existsSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
   mkdirSync,
   copyFileSync,
@@ -31,6 +32,15 @@ const target = `gui/${process.getuid?.()}`;
 const plist = join(home, "Library", "LaunchAgents", label + ".plist");
 const installed = join(stateDir, "bin");
 const adapter = join(installed, "attention-hook.ts");
+// What the installed copy needs: every file in this folder but the tests.
+// The listener also spawns and serves files beside it (the panels, the page,
+// the Lua it hands to rex), which no import list would catch.
+export function runtimeFiles(dir = import.meta.dirname): string[] {
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && !entry.name.startsWith(".") && !entry.name.endsWith(".test.ts"))
+    .map((entry) => entry.name)
+    .sort();
+}
 const quoted = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 type Command = { type: string; command: string; timeout: number };
 type Group = { matcher?: string; hooks: Command[] };
@@ -233,28 +243,11 @@ function main() {
   const cfg = loadAttentionConfig({ path: cfgFile, strict: hasConfig });
   const plan = planHooks(cfg, hasConfig, process.argv.slice(3));
   const rexDir = dirname(execFileSync("/usr/bin/which", ["rex"], { encoding: "utf8" }).trim());
-  const files = [
-    "attention-watch.ts",
-    "attention-web.ts",
-    "attention-ui.js",
-    "tabjump-web.ts",
-    "warm-picker.ts",
-    "remote.lua",
-    "panel.html",
-    "attention-panel.ts",
-    "attention.ts",
-    "attention-config.ts",
-    "attention-origin.lua",
-    "attention-hook.ts",
-    "terminal.ts",
-    "tabs.ts",
-    "hop.ts",
-  ];
   mkdirSync(installed, { recursive: true, mode: 0o700 });
   mkdirSync(dirname(plist), { recursive: true });
   if (existsSync(plist) && !readFileSync(plist, "utf8").includes(xml(join(installed, "attention-watch.ts"))))
     throw new Error("Existing launch agent belongs to another installation.");
-  for (const file of files) copyFileSync(join(import.meta.dirname, file), join(installed, file));
+  for (const file of runtimeFiles()) copyFileSync(join(import.meta.dirname, file), join(installed, file));
   save(join(installed, "package.json"), '{"type":"module"}\n');
   const definition = agentFile(node, rexDir);
   const unchanged = existsSync(plist) && readFileSync(plist, "utf8") === definition;

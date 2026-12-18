@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { clean, eventChange, Inbox, sameTab, type Source, type Signal } from "./attention.ts";
@@ -25,7 +25,7 @@ import {
   starterConfig,
   statusAllowed,
 } from "./attention-config.ts";
-import { configure, planHooks } from "./attention-setup.ts";
+import { configure, planHooks, runtimeFiles } from "./attention-setup.ts";
 import { shown } from "./terminal.ts";
 
 const src: Source = {
@@ -783,5 +783,20 @@ test("Claude and Antigravity auto-mode detection checks mode payloads, settings 
     assert.deepEqual(parseAntigravityCli("--mode=auto -- --dangerously-skip-permissions"), { mode: "auto" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the installed Attention copy has every file its scripts load and no tests", () => {
+  const files = runtimeFiles();
+  assert.ok(files.includes("attention-watch.ts"));
+  assert.ok(!files.some((name) => name.endsWith(".test.ts")));
+  // Local imports, plus files found beside a script at run time.
+  const reference = /from "\.\/([^"]+)"|import\("\.\/([^"]+)"\)|join\(import\.meta\.dirname, "([^"]+)"\)/g;
+  for (const file of files.filter((name) => name.endsWith(".ts"))) {
+    const text = readFileSync(join(import.meta.dirname, file), "utf8");
+    for (const match of text.matchAll(reference)) {
+      const needed = match[1] ?? match[2] ?? match[3];
+      assert.ok(files.includes(needed), `${file} needs ${needed}`);
+    }
   }
 });
