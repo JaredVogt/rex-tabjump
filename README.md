@@ -17,10 +17,13 @@ You can also rename tabs from the list without visiting them.
 
 - Rex, with the `rex` command on your PATH.
 - Node.js 22.18 or later. The panels are TypeScript that Node runs directly.
-- Optional: rexweb, for the [web version of the panel](#the-web-panel). The
-  terminal panel doesn't need it. tabjump is built and tested against
-  [my fork of rexweb](https://github.com/JaredVogt/rexweb), which adds to
-  [the original](https://github.com/acoyfellow/rexweb).
+- For the [web panel](#the-web-panel): RexWeb, which is required, since the
+  web panel is a RexWeb window laid over a Rex pane. It must be
+  [my fork of rexweb](https://github.com/JaredVogt/rexweb), not
+  [the original](https://github.com/acoyfellow/rexweb): from Rex 1.0.1 on,
+  the original can't open a pane at all, and tabjump is built and tested
+  against the fork. Without RexWeb, Cmd+J opens the terminal panel instead,
+  which doesn't have the sessions outline.
 
 ## Install
 
@@ -127,6 +130,16 @@ branch, and what its program last said. Restyle it by editing `panel.html`.
 ![The web panel listing nine tabs in three sessions, with hints on the words that match the typed letters "re"](docs/web-panel.png)
 
 Here `re` has been typed, and each word that contains it shows a hint.
+
+### The sessions outline
+
+When the list is long, press Cmd+J again with the panel open: it lists
+the session names alone, each with a key beside it and how many tabs it
+holds. A session's key opens it to show its tabs, which get keys of
+their own, and the same key closes it again. A tab's key jumps to it.
+Sessions take the first keys and tabs the ones after, so opening a
+session never changes another's key; with many sessions, tabs get
+two-letter keys. Cmd+J or Esc goes back to the full list.
 
 Without RexWeb, Cmd+J uses the terminal picker. You can set a separate
 `web_key` for the “Jump to Tab (Web)” action if you want one.

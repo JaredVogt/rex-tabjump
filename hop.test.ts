@@ -922,3 +922,134 @@ test("after a search character, 9 is a search character", () => {
   assert.equal(press(state, "9"), null);
   assert.equal(view(state).message, "No match");
 });
+
+// ---- The sessions outline (Cmd+J in the web panel) --------------------------
+
+// Each row's key, if it has one, with what the row is.
+function outlineKeys(v: View): string[] {
+  return v.rows.map((row) => {
+    const hint = row.segments.find((s) => s.hint !== "")?.hint ?? "";
+    const name = row.segments.map((s) => s.text).join("").slice(hint === "" ? 0 : hint.length + 1);
+    return `${hint || "-"} ${row.kind === "session" ? "#" : ""}${name}`;
+  });
+}
+
+test("Outline lists only session names, each with a key beside it", () => {
+  const state = createState(sample());
+  assert.equal(press(state, "Outline"), null);
+  const v = view(state);
+  assert.equal(v.mode, "sessions");
+  assert.deepEqual(outlineKeys(v), ["a #rex main", "s #dotfiles"]);
+  assert.ok(v.rows.every((row) => row.kind === "session" && row.collapsed));
+  assert.deepEqual(
+    v.rows.map((row) => (row.kind === "session" ? row.count : -1)),
+    [3, 2],
+  );
+  // The key goes in front of the name, not over it, and nothing is dimmed.
+  assert.equal(v.rows[0].segments[0].text, "a ");
+  assert.equal(v.hinting, false);
+});
+
+test("a session's key opens it, its tabs take the keys after every session's, and it closes again", () => {
+  const state = createState(sample());
+  press(state, "Outline");
+  press(state, "s");
+  assert.deepEqual(outlineKeys(view(state)), ["a #rex main", "s #dotfiles", "d zsh aliases", "g make remake"]);
+  // Opening another keeps every key already showing.
+  press(state, "a");
+  assert.deepEqual(outlineKeys(view(state)), [
+    "a #rex main",
+    "d claude review",
+    "g nvim Makefile",
+    "h server logs",
+    "s #dotfiles",
+    "k zsh aliases",
+    "l make remake",
+  ]);
+  press(state, "a");
+  assert.deepEqual(outlineKeys(view(state)), ["a #rex main", "s #dotfiles", "d zsh aliases", "g make remake"]);
+});
+
+test("opening a session selects its first tab, so Enter jumps there", () => {
+  const state = createState(sample());
+  press(state, "Outline");
+  press(state, "s");
+  const action = press(state, "Enter");
+  assert.equal(action?.type === "jump" && action.tab.title, "zsh aliases");
+});
+
+test("a tab's key in the outline jumps to it", () => {
+  const state = createState(sample());
+  press(state, "Outline");
+  press(state, "s");
+  const action = press(state, "g");
+  assert.equal(action?.type === "jump" && action.tab.title, "make remake");
+});
+
+test("j and k are keys in the outline, not movement", () => {
+  const tabs = Array.from({ length: 12 }, (_, n) => tab(`s${n}`, `session ${n}`, `tab ${n}`));
+  const state = createState(tabs);
+  press(state, "Escape"); // move mode, where j and k would move
+  press(state, "Outline");
+  // HINT_KEYS[5] is "k": the sixth session.
+  assert.equal(HINT_KEYS[5], "k");
+  press(state, "k");
+  assert.ok(state.expanded.includes("s5"));
+});
+
+test("too many tabs for one key each get two, never starting with a session's key", () => {
+  const tabs = [
+    ...Array.from({ length: 30 }, (_, n) => tab("big", "big", `tab ${n}`)),
+    tab("small", "small", "only"),
+  ];
+  const state = createState(tabs);
+  press(state, "Outline");
+  press(state, "a");
+  const keys = outlineKeys(view(state)).map((line) => line.split(" ")[0]);
+  assert.equal(keys[0], "a"); // big
+  assert.equal(keys.at(-1), "s"); // small
+  const tabKeys = keys.slice(1, -1);
+  assert.equal(tabKeys.length, 30);
+  assert.ok(tabKeys.every((key) => key.length === 2 && key[0] !== "a" && key[0] !== "s"));
+  assert.equal(new Set(tabKeys).size, 30);
+  // The first key of two waits for the second; the second jumps.
+  assert.equal(press(state, tabKeys[29][0]), null);
+  const action = press(state, tabKeys[29][1]);
+  assert.equal(action?.type === "jump" && action.tab.title, "tab 29");
+});
+
+test("a key with nothing on it says so and keeps the outline", () => {
+  const state = createState(sample());
+  press(state, "Outline");
+  assert.equal(press(state, "z"), null);
+  assert.equal(view(state).message, "Nothing on z");
+  assert.equal(view(state).mode, "sessions");
+});
+
+test("Outline again, or Escape, goes back to the full list", () => {
+  const state = createState(sample());
+  press(state, "Outline");
+  press(state, "Outline");
+  assert.equal(view(state).mode, "type");
+  assert.equal(view(state).rows.filter((row) => row.kind === "tab").length, 5);
+  press(state, "Outline");
+  press(state, "Escape");
+  assert.equal(view(state).mode, "type");
+});
+
+test("9 still goes to the last tab in the outline", () => {
+  const tabs = sample();
+  const state = createState(tabs, { from: "", to: tabKey(tabs[3]) });
+  press(state, "Outline");
+  const action = press(state, "9");
+  assert.equal(action?.type === "jump" && action.tab.title, "zsh aliases");
+});
+
+test("the outline is by session even when the list was grouped by status", () => {
+  const state = createState(sample());
+  setGroup(state, "status");
+  press(state, "Outline");
+  assert.deepEqual(outlineKeys(view(state)), ["a #rex main", "s #dotfiles"]);
+  press(state, "Tab"); // no regrouping in the outline
+  assert.deepEqual(outlineKeys(view(state)), ["a #rex main", "s #dotfiles"]);
+});

@@ -115,6 +115,10 @@
      louder than any tinted tab under it. */
   .card { margin-top: 10px; border: 1px solid var(--card-line); border-radius: 10px; overflow: hidden; background: var(--card-bg); }
   .card .rows { padding: 3px; }
+  /* In the sessions outline a closed session is only its title bar. */
+  .card.collapsed .rows { display: none; }
+  .card.collapsed .session { border-bottom: none; }
+  .outline .session { cursor: pointer; }
   .session { color: var(--session); font-size: 17px; font-weight: 700; align-items: center; padding: 5px 10px; background: var(--card-head); border-bottom: 1px solid var(--card-line); }
   /* The machine a session on another host runs on. */
   .host {
@@ -315,7 +319,7 @@
 // All the behaviour (modes, matching, hints) is in hop.ts, shared with the
 // terminal panel and served here with its types stripped. This script only
 // maps keys in and draws the view out.
-import { addTabs, createState, press, renamed, setGroup, statusOf, toggleStatus, view } from "./hop.js";
+import { addTabs, createState, press, renamed, setGroup, statusOf, toggleExpanded, toggleStatus, view } from "./hop.js";
 
 const el = (id) => document.getElementById(id);
 const NAMED = new Set(["Escape", "Enter", "Backspace", "Tab", "ArrowUp", "ArrowDown"]);
@@ -384,8 +388,10 @@ function sessionHead(row) {
     head.append(name);
   }
   // The apps showing the session, which for one on another host is not
-  // where it runs.
-  if (clients.length > 0) head.append(node("span", "meta", `${host === "" ? "open" : "shown"} in ${clients.join(" and ")}`));
+  // where it runs. A closed session in the outline says how many tabs it hides.
+  const meta = [row.collapsed ? `${row.count} ${row.count === 1 ? "tab" : "tabs"}` : ""];
+  if (clients.length > 0) meta.push(`${host === "" ? "open" : "shown"} in ${clients.join(" and ")}`);
+  if (meta.some(Boolean)) head.append(node("span", "meta", meta.filter(Boolean).join(" · ")));
   return head;
 }
 
@@ -474,10 +480,19 @@ function render() {
   }
   const v = view(state);
   document.body.classList.toggle("hinting", v.hinting);
-  el("count").textContent = `${v.shown}/${v.total} tabs · ${v.sessions} ${v.sessions === 1 ? "session" : "sessions"}`;
+  document.body.classList.toggle("outline", v.mode === "sessions");
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  if (v.mode === "sessions") {
+    // The outline counts what it lists, not the tabs that happen to be open.
+    const heads = v.rows.filter((row) => row.kind === "session");
+    const tabs = heads.reduce((sum, row) => sum + row.count, 0);
+    el("count").textContent = `${plural(heads.length, "session")} · ${plural(tabs, "tab")}`;
+  } else {
+    el("count").textContent = `${v.shown}/${v.total} tabs · ${plural(v.sessions, "session")}`;
+  }
 
   const typed = node("span", "typed", v.typed);
-  if (v.mode !== "move" || v.typed !== "") typed.append(node("span", "caret"));
+  if (v.mode === "type" || v.mode === "rename" || v.typed !== "") typed.append(node("span", "caret"));
   if (v.mode === "rename" && v.typed === "") typed.append(node("span", "placeholder", v.placeholder));
   const narrowed = [v.filterName, v.statusFilter && `${v.statusFilter} only`].filter(Boolean).join(" · ");
   const scope = node("span", narrowed ? "scope on" : "scope", narrowed || "All sessions");
@@ -514,9 +529,11 @@ function render() {
   let rows = list; // where tabs go: the box of the session they are in
   for (const row of v.rows) {
     if (row.kind === "session") {
-      const card = node("div", "card");
+      const card = node("div", row.collapsed ? "card collapsed" : "card");
       rows = node("div", "rows");
-      card.append(sessionHead(row), rows);
+      const head = sessionHead(row);
+      if (v.mode === "sessions") head.addEventListener("click", pick(() => toggleExpanded(state, row.sessionId)));
+      card.append(head, rows);
       list.append(card);
       continue;
     }
@@ -585,6 +602,8 @@ function close() {
 
 // The key as hop's press() wants it, or null for one that isn't ours.
 function keyOf(e) {
+  // Cmd+J opened the panel; pressed in it, it switches to sessions alone and back.
+  if (e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "j") return "Outline";
   if (e.metaKey || e.altKey) return null;
   if (e.ctrlKey) return { p: "ArrowUp", n: "ArrowDown", r: "Rename", u: "Clear" }[e.key] ?? null;
   if (NAMED.has(e.key)) return e.key;

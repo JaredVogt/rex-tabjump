@@ -6,6 +6,10 @@
 // selection there: Enter jumps, and "Rename" (Ctrl+R, in either mode) renames
 // the selected tab. 9, before anything is typed, jumps back to the last tab.
 //
+// "Outline" (Cmd+J in the web panel) switches to a list of session names
+// alone, each with a key showing. A session's key opens it, giving its tabs
+// keys of their own, and closes it again.
+//
 // Pure: no Node, no DOM, no side effects. The web server serves this file to
 // the browser with its types stripped, so keep it to erasable TypeScript.
 
@@ -49,6 +53,8 @@ export type State = {
   message: string; // one-line notice such as "No match", or ""
   renaming: Renaming | null; // the name being typed for a tab, if one is
   history: History;
+  outline: boolean; // session names only, each with a key
+  expanded: string[]; // the sessions open in the outline, by sessionId
 };
 
 /**
@@ -97,7 +103,13 @@ export type Segment = {
 };
 
 export type Row =
-  | { kind: "session"; sessionId: string; segments: Segment[] }
+  | {
+      kind: "session";
+      sessionId: string;
+      segments: Segment[];
+      count: number; // its tabs, shown or not
+      collapsed: boolean; // in the outline, with its tabs hidden
+    }
   | { kind: "status"; status: string; count: number; segments: Segment[] }
   | {
       kind: "tab";
@@ -119,7 +131,7 @@ export type View = {
   group: Group;
   statusFilter: string;
   rows: Row[];
-  mode: Mode | "rename";
+  mode: Mode | "rename" | "sessions";
   typed: string; // the search characters; while renaming, the new name
   placeholder: string; // while renaming, the name an empty one goes back to
   hinting: boolean; // hints are showing: dim everything that isn't a match
@@ -144,6 +156,7 @@ export type Action =
 const HELP_TYPE = "2 letters + hint jump · 9 last tab · ctrl+r rename · tab sessions/status · esc move";
 const HELP_MOVE = "j/k or 2 letters + hint select · enter jump · 9 last tab · ctrl+r rename · esc close";
 const HELP_RENAME = "enter save · an empty name goes back to the tab's own · esc cancel";
+const HELP_OUTLINE = "a session's key opens or closes it · a tab's key jumps · 9 last tab · ⌘J or esc all tabs";
 
 // ---- What is on screen ---------------------------------------------------
 
@@ -172,7 +185,8 @@ function inSession(state: State): Tab[] {
 function groupedTabs(state: State): Tab[] {
   let tabs = inSession(state);
   if (state.statusFilter !== "") tabs = tabs.filter((tab) => statusOf(tab) === state.statusFilter);
-  if (state.group === "session") return tabs;
+  // The outline is always by session.
+  if (state.group === "session" || state.outline) return tabs;
   // Array.prototype.sort is stable, so tabs keep their session order within
   // a status.
   return [...tabs].sort((a, b) => rank(statusOf(a)) - rank(statusOf(b)));
@@ -193,27 +207,99 @@ function lines(state: State): Line[] {
   }
 
   const tabs = groupedTabs(state);
+  const bySession = state.group === "session" || state.outline;
   let last: string | null = null;
   tabs.forEach((tab, index) => {
-    const key = state.group === "session" ? tab.sessionId : statusOf(tab);
+    const key = bySession ? tab.sessionId : statusOf(tab);
     if (key !== last) {
       last = key;
-      if (state.group === "session") {
+      if (bySession) {
         out.push({
           kind: "session",
           sessionId: tab.sessionId,
           text: tab.session,
           // A session you've already filtered to has nothing left to pick.
-          searched: state.sessionFilter === "",
+          searched: state.sessionFilter === "" && !state.outline,
         });
       } else {
         // Its bubble is the thing to pick, so the heading isn't searched.
         out.push({ kind: "status", status: key, text: key, searched: false });
       }
     }
-    out.push({ kind: "tab", tab, index, text: tab.title, searched: true });
+    // In the outline, a closed session's tabs aren't on screen.
+    if (state.outline && !state.expanded.includes(tab.sessionId)) return;
+    out.push({ kind: "tab", tab, index, text: tab.title, searched: !state.outline });
   });
   return out;
+}
+
+// The outline's keys: sessions take the first ones, in screen order, and
+// open sessions' tabs the ones after. Opening a session adds keys only
+// after every session's, so a session's key stays put and closes it again.
+// When there are more than fit, tabs get two keys, each starting with a key
+// no session uses.
+function outlineKeys(all: Line[]): Match[] {
+  const at = (line: number, hint: string): Match => ({
+    line,
+    at: 0,
+    wordStart: 0,
+    wordEnd: 0,
+    target: targetOf(all[line]),
+    hint,
+  });
+  const sessions: number[] = [];
+  const tabs: number[] = [];
+  all.forEach((line, i) => {
+    if (line.kind === "session") sessions.push(i);
+    else if (line.kind === "tab") tabs.push(i);
+  });
+  const keys = HINT_KEYS.length;
+  if (sessions.length + tabs.length <= keys) {
+    return [...sessions, ...tabs].map((line, n) => at(line, HINT_KEYS[n]));
+  }
+  if (sessions.length < keys) {
+    const firsts = HINT_KEYS.slice(sessions.length);
+    return [
+      ...sessions.map((line, n) => at(line, HINT_KEYS[n])),
+      ...tabs
+        .slice(0, firsts.length * keys)
+        .map((line, n) => at(line, firsts[Math.floor(n / keys)] + HINT_KEYS[n % keys])),
+    ];
+  }
+  // More sessions than keys: two keys for everything.
+  return [...sessions, ...tabs]
+    .slice(0, keys * keys)
+    .map((line, n) => at(line, HINT_KEYS[Math.floor(n / keys)] + HINT_KEYS[n % keys]));
+}
+
+function hintsOf(state: State, all: Line[]): Match[] {
+  return state.outline ? outlineKeys(all) : findMatches(state, all);
+}
+
+/** Switches between the outline of sessions and the full list. */
+export function toggleOutline(state: State): void {
+  keepSelected(state, () => {
+    state.outline = !state.outline;
+    state.expanded = [];
+    state.typed = "";
+    state.hintTyped = "";
+    // The outline is a list of sessions, so it isn't narrowed to one.
+    if (state.outline) state.sessionFilter = "";
+  });
+}
+
+/**
+ * Opens a session in the outline, with the selection on its first tab, or
+ * closes it. What its key does; the web panel also does it on a click.
+ */
+export function toggleExpanded(state: State, sessionId: string): void {
+  if (state.expanded.includes(sessionId)) {
+    state.expanded = state.expanded.filter((id) => id !== sessionId);
+    return;
+  }
+  state.expanded = [...state.expanded, sessionId];
+  const first = groupedTabs(state).findIndex((tab) => tab.sessionId === sessionId);
+  if (first !== -1) state.selected = first;
 }
 
 function targetOf(line: Line): string {
@@ -309,9 +395,9 @@ function findMatches(state: State, all: Line[]): Match[] {
 // addresses the same line as the key handler, even for two-key hints.
 function results(state: State) {
   const all = lines(state);
-  const filtering = Array.from(state.typed).length === 2;
+  const filtering = Array.from(state.typed).length === 2 && !state.outline;
   const matches = new Map<number, Match[]>();
-  for (const match of findMatches(state, all)) {
+  for (const match of hintsOf(state, all)) {
     if (!match.hint.startsWith(state.hintTyped)) continue;
     const hits = matches.get(match.line) ?? [];
     hits.push({ ...match, hint: match.hint.slice(state.hintTyped.length) });
@@ -344,6 +430,8 @@ export function createState(tabs: Tab[], history: History = { from: "", to: "" }
     message: "",
     renaming: null,
     history,
+    outline: false,
+    expanded: [],
   };
 }
 
@@ -376,16 +464,33 @@ function act(state: State, all: Line[], match: Match): Action {
   state.typed = "";
   state.hintTyped = "";
   if (line.kind === "tab") {
-    if (state.mode === "type") return { type: "jump", tab: line.tab };
+    if (state.mode === "type" || state.outline) return { type: "jump", tab: line.tab };
     state.selected = line.index;
     return null;
   }
   if (line.kind === "option") setGroup(state, line.group);
   else if (line.kind === "bubble" || line.kind === "status") toggleStatus(state, line.status);
+  else if (state.outline) toggleExpanded(state, line.sessionId);
   else {
     state.sessionFilter = line.sessionId;
     state.selected = 0;
   }
+  return null;
+}
+
+// A key in the outline: a session's or a tab's, or the first of a tab's two.
+function pressOutline(state: State, key: string): Action {
+  const all = lines(state);
+  const wanted = state.hintTyped + fold(key);
+  const matches = outlineKeys(all);
+  const hit = matches.find((match) => match.hint === wanted);
+  if (hit !== undefined) return act(state, all, hit);
+  if (state.hintTyped === "" && matches.some((match) => match.hint.startsWith(wanted))) {
+    state.hintTyped = wanted;
+    return null;
+  }
+  state.hintTyped = "";
+  state.message = `Nothing on ${wanted}`;
   return null;
 }
 
@@ -439,13 +544,18 @@ function pressRenaming(state: State, renaming: Renaming, key: string): Action {
  * Applies one key and returns what the front end must do, if anything.
  * Mutates `state`. `key` is a single printable character, or one of
  * "Escape", "Enter", "Backspace", "Tab", "ArrowUp", "ArrowDown" (the names the DOM
- * uses for `KeyboardEvent.key`), "Rename" (Ctrl+R) or "Clear" (Ctrl+U).
+ * uses for `KeyboardEvent.key`), "Rename" (Ctrl+R), "Clear" (Ctrl+U) or
+ * "Outline" (Cmd+J in the web panel).
  * Unknown keys are ignored.
  */
 export function press(state: State, key: string): Action {
   state.message = "";
 
   if (state.renaming !== null) return pressRenaming(state, state.renaming, key);
+  if (key === "Outline") {
+    toggleOutline(state);
+    return null;
+  }
 
   if (key === "ArrowUp" || key === "ArrowDown") {
     move(state, key === "ArrowDown" ? 1 : -1);
@@ -457,6 +567,7 @@ export function press(state: State, key: string): Action {
     return null;
   }
   if (key === "Tab") {
+    if (state.outline) return null; // the outline is always by session
     state.typed = "";
     state.hintTyped = "";
     setGroup(state, state.group === "session" ? "status" : "session");
@@ -464,6 +575,11 @@ export function press(state: State, key: string): Action {
   }
 
   if (key === "Escape") {
+    if (state.outline) {
+      if (state.hintTyped !== "") state.hintTyped = "";
+      else toggleOutline(state);
+      return null;
+    }
     // In move mode Escape first drops a search that is under way.
     if (state.mode === "move" && state.typed === "") return { type: "close" };
     state.mode = "move";
@@ -473,7 +589,7 @@ export function press(state: State, key: string): Action {
   }
   // j and k move only while nothing is typed: after that they are search
   // characters and hint keys like any other.
-  if (state.mode === "move" && state.typed === "" && (key === "j" || key === "k")) {
+  if (!state.outline && state.mode === "move" && state.typed === "" && (key === "j" || key === "k")) {
     move(state, key === "j" ? 1 : -1);
     return null;
   }
@@ -499,6 +615,7 @@ export function press(state: State, key: string): Action {
     return null;
   }
   if (!isPrintable(key) || key === " ") return null;
+  if (state.outline) return pressOutline(state, key);
 
   if (Array.from(state.typed).length === 2) {
     // Hints are showing.
@@ -545,6 +662,9 @@ export function view(state: State): View {
     const status = statusOf(tab);
     counts.set(status, (counts.get(status) ?? 0) + 1);
   }
+  // Each session's tabs, including ones a closed session hides.
+  const tabCounts = new Map<string, number>();
+  for (const tab of groupedTabs(state)) tabCounts.set(tab.sessionId, (tabCounts.get(tab.sessionId) ?? 0) + 1);
 
   const options: Option[] = [];
   const bubbles: Bubble[] = [];
@@ -557,14 +677,29 @@ export function view(state: State): View {
       if (line.kind === "session" && !sessions.has(line.sessionId)) return;
       if (line.kind === "status" && !counts.has(line.status)) return;
     }
-    const segments = segmentsOf(line.text, hits ?? []);
+    // In the outline the key goes in front of the name rather than over it,
+    // since every name has one.
+    const hint = state.outline ? (hits?.[0]?.hint ?? "") : "";
+    const segments =
+      hint !== ""
+        ? [
+            { text: hint + " ", match: false, hint },
+            { text: line.text, match: false, hint: "" },
+          ]
+        : segmentsOf(line.text, state.outline ? [] : (hits ?? []));
     if (line.kind === "option") options.push({ group: line.group, on: state.group === line.group, segments });
     else if (line.kind === "bubble") {
       bubbles.push({ status: line.status, count: line.count, on: state.statusFilter === line.status, segments });
     } else if (line.kind === "session") {
       // A heading can itself be a hint even if none of its tab titles match.
       sessions.add(line.sessionId);
-      rows.push({ kind: "session", sessionId: line.sessionId, segments });
+      rows.push({
+        kind: "session",
+        sessionId: line.sessionId,
+        segments,
+        count: tabCounts.get(line.sessionId) ?? 0,
+        collapsed: state.outline && !state.expanded.includes(line.sessionId),
+      });
     } else if (line.kind === "status") {
       rows.push({ kind: "status", status: line.status, count: counts.get(line.status) ?? 0, segments });
     } else {
@@ -574,21 +709,23 @@ export function view(state: State): View {
   });
 
   const filtered = state.tabs.find((tab) => tab.sessionId === state.sessionFilter);
+  const mode = state.renaming !== null ? "rename" : state.outline ? "sessions" : state.mode;
   return {
     options,
     bubbles,
     group: state.group,
     statusFilter: state.statusFilter,
     rows,
-    mode: state.renaming === null ? state.mode : "rename",
+    mode,
     typed: state.renaming === null ? state.typed : state.renaming.text,
     placeholder: state.renaming === null ? "" : state.renaming.tab.ownTitle,
-    hinting: matches.size > 0,
+    // The outline's keys sit beside every name, so nothing steps back.
+    hinting: matches.size > 0 && !state.outline,
     filterName: state.sessionFilter === "" || filtered === undefined ? "" : filtered.session,
     shown,
     total: state.tabs.length,
     sessions: filtering ? sessions.size : new Set(state.tabs.map((tab) => tab.sessionId)).size,
-    help: state.renaming !== null ? HELP_RENAME : state.mode === "type" ? HELP_TYPE : HELP_MOVE,
+    help: { rename: HELP_RENAME, sessions: HELP_OUTLINE, type: HELP_TYPE, move: HELP_MOVE }[mode],
     message: state.message,
   };
 }
