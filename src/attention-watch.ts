@@ -226,7 +226,8 @@ export function calibrateLayout(
   if (!layout.allTabs && !wasAllTabs && viewportH && curH > 0) {
     const panelH = curH * windowH;
     const observed = Math.round(panelH - viewportH);
-    if (observed >= 48 && observed <= 160) {
+    // About 80pt with RexWeb's address bar, 50pt without it.
+    if (observed >= 20 && observed <= 160) {
       chrome = prevChrome !== undefined && Math.abs(observed - prevChrome) < 2 ? prevChrome : observed;
     }
   }

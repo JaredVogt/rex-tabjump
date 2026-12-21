@@ -410,14 +410,14 @@ async function registerPane() {
   // Never register an empty session. Let the pane holder resolve it if
   // the first lookup raced the creation of the new floating block.
   const registered = sessionId
-    ? await rexweb("/register", { id: SELF_BLOCK, session: sessionId, url, focus: FOCUS }, 1500)
+    ? await rexweb("/register", { id: SELF_BLOCK, session: sessionId, url, focus: FOCUS, toolbar: false }, 1500)
     : null;
   if (typeof registered?.id === "string") {
     mark("registered with RexWeb");
   } else {
     holder = spawn(PANE, [url], {
       stdio: "inherit",
-      env: { ...process.env, REX_SESSION: sessionId, REXWEB_FOCUS: FOCUS ? "true" : "false" },
+      env: { ...process.env, REX_SESSION: sessionId, REXWEB_FOCUS: FOCUS ? "true" : "false", REXWEB_TOOLBAR: "false" },
     });
     mark("pane holder started");
     holder.on("error", (err) => {
