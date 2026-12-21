@@ -20,6 +20,7 @@ import {
 } from "./attention.ts";
 import { hookAllowed, loadAttentionConfig, statusAllowed } from "./attention-config.ts";
 import { type Hook, socketPath, stateDir } from "./attention-hook.ts";
+import { hush, setSpeaking, Speaker, speaking } from "./attention-speech.ts";
 import { jumpToPane, readHistory, rex } from "./tabs.ts";
 
 const exec = promisify(execFile);
@@ -283,6 +284,7 @@ async function hookSource(h: Hook) {
 }
 
 const inbox = new Inbox();
+const speaker = new Speaker((blockId) => inbox.items.find((n) => n.blockId === blockId));
 let panel: Panel | undefined;
 const requests = new Map<number, { hook: Hook; socket: Socket }>();
 let pending = Promise.resolve();
@@ -315,7 +317,7 @@ function detach() {
 }
 function send(message?: string) {
   if (!panel?.connection) return;
-  const frame = JSON.stringify({ items: inbox.items, focused: panel.focused, message });
+  const frame = JSON.stringify({ items: inbox.items, focused: panel.focused, speak: speaking(), message });
   if (frame === panel.last && !message) return;
   panel.last = frame;
   panel.connection.write(frame + "\n");
@@ -485,6 +487,17 @@ async function action(
     p.contentHeight = cal.contentHeight;
     return refresh();
   }
+  if (a.type === "speak") {
+    if (typeof a.on !== "boolean") return;
+    p.last = undefined;
+    try {
+      setSpeaking(a.on);
+    } catch {
+      return send("Could not save the Speak setting.");
+    }
+    if (!a.on) hush();
+    return send();
+  }
   if (a.type === "fallback") {
     fallback = true;
     detach();
@@ -579,6 +592,7 @@ async function changed(c: NonNullable<ReturnType<typeof eventChange>>) {
     if (c.closed) clear();
     return;
   }
+  if (c.closed) speaker.forget(c.blockId);
   if (!c.signal) {
     const old = inbox.items.find((it) => it.blockId === c.blockId);
     if (old && (c.closed || (!old.reply && old.kind !== "bell"))) {
@@ -590,7 +604,10 @@ async function changed(c: NonNullable<ReturnType<typeof eventChange>>) {
   if (!statusAllowed(loadAttentionConfig(), c.signal.kind, c.signal.app)) return;
   const [src, loc] = await Promise.all([source(c.blockId, c.sessionId), current()]);
   if (!src || !loc || sameTab(src, loc)) return;
-  if (inbox.update(src, c.signal)) await refresh(loc);
+  if (inbox.update(src, c.signal)) {
+    speaker.announce(src.blockId);
+    await refresh(loc);
+  }
 }
 
 async function acceptHook(socket: Socket, h: Hook & { options?: { label: string; description: string }[] }) {
@@ -626,6 +643,7 @@ async function acceptHook(socket: Socket, h: Hook & { options?: { label: string;
   );
   if (!item) return socket.end();
   requests.set(item.id, { hook: h, socket });
+  speaker.announce(src.blockId);
   socket.once("close", () =>
     schedule(async () => {
       if (requests.has(item.id)) {
@@ -721,6 +739,7 @@ async function listen() {
   server.listen(socketPath);
   let stream: ReturnType<typeof spawn> | undefined;
   function stop() {
+    hush();
     clear();
     stream?.kill();
     server.close();

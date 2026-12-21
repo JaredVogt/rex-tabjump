@@ -130,7 +130,12 @@ export function render(
   const overflow = list.length > end - start + 1;
   const range = overflow ? `${start + 1}–${end + 1}/${list.length}` : String(list.length);
   const close = " × ";
-  rows.push(line(paint("1;" + mint, " Tab Jump · Attention  " + range), paint(muted, close), width));
+  const speak = width >= 45 ? `[${data.speak ? "x" : " "}] Speak ` : "";
+  rows.push(line(paint("1;" + mint, " Tab Jump · Attention  " + range), paint(muted, speak + close), width));
+  if (speak) {
+    const end = width - close.length;
+    hits.push({ x: end - speak.length + 1, end, y: 1, action: { type: "speak", on: !data.speak } });
+  }
   hits.push({ x: width - 2, end: width, y: 1, action: { type: "hide" } });
   if (!list.length) rows.push(" No matching alerts");
   for (let i = start; i <= end && list[i]; i++) {

@@ -263,6 +263,7 @@ export function connectAttention({ post, loadPicker, pickerKey, node }) {
   }
   el("a-focus").onclick = () => send("focus");
   el("a-close").onclick = () => act("hide");
+  el("a-speak").onchange = (e) => send("speak", { on: e.target.checked });
   el("to-tabs").onclick = () => setAll(true);
   el("return-alerts").onclick = () => setAll(false);
   window.addEventListener("keydown", (e) => {
@@ -306,6 +307,7 @@ export function connectAttention({ post, loadPicker, pickerKey, node }) {
       items = next.items;
       titles = msg.titles;
       focused = next.focused;
+      el("a-speak").checked = !!next.speak;
       if (!focused) find = null;
       if (follow) selected = items.at(-1)?.id;
       el("return-alerts").textContent = "Attention · " + items.length;

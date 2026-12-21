@@ -268,7 +268,8 @@
   .a-desc { font-size:14px; font-weight:400; color:var(--dim) }
   #attention .a-foot { flex:none; padding:8px 12px; flex-wrap:wrap; font-size:15px; color:var(--dim) }
   #attention .a-foot button,#return-alerts { display:flex; align-items:center; gap:7px; font-size:15px; font-weight:600; padding:5px 8px; background:var(--box); color:var(--fg); border:1px solid var(--line) }
-  #attention #to-tabs { margin-left:auto }
+  #attention .a-speak { margin-left:auto; display:flex; align-items:center; gap:6px; cursor:pointer }
+  #attention .a-speak input { margin:0; width:15px; height:15px; accent-color:var(--match); cursor:pointer }
   #attention .mode-text { color:var(--match); font-weight:600 }
   #attention .a-foot [hidden],#return-alerts[hidden],#attention [hidden] { display:none }
   #attention #a-message { color:var(--match); margin:0 14px; font-size:15px; overflow-wrap:anywhere }
@@ -310,6 +311,7 @@
   <div class="a-foot" id="a-foot">
     <button id="a-focus"><kbd>⌘ J</kbd> Use keys</button>
     <span class="mode-text" id="a-help" hidden></span>
+    <label class="a-speak" title="Read alerts aloud on this Mac"><input type="checkbox" id="a-speak" tabindex="-1"> Speak</label>
     <button id="to-tabs">All tabs</button>
   </div>
 </section>

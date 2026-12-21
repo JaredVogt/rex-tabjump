@@ -26,6 +26,7 @@ import {
   statusAllowed,
 } from "./attention-config.ts";
 import { configure, planHooks, runtimeFiles } from "./attention-setup.ts";
+import { sentence, setSpeaking, Speaker, speaking } from "./attention-speech.ts";
 import { shown } from "./terminal.ts";
 
 const src: Source = {
@@ -798,5 +799,64 @@ test("the installed Attention copy has every file its scripts load and no tests"
       const needed = match[1] ?? match[2] ?? match[3];
       assert.ok(files.includes(needed), `${file} needs ${needed}`);
     }
+  }
+});
+
+test("spoken alerts name the tab and never hand say a command", () => {
+  const n = { title: "Rebuild index", session: "API", kind: "done" as const };
+  assert.equal(sentence(n), "Rebuild index in API is done.");
+  assert.equal(sentence({ ...n, title: "✳ Fix [[volm 1]] build", kind: "error" }), "Fix volm 1 build in API has an error.");
+  assert.equal(sentence({ ...n, session: "3fa9c1", title: "✳", kind: "question" }), "A tab has a question.");
+});
+
+test("speech settles on one alert per pane, skips handled ones and respects the switch", async () => {
+  const queue = new Inbox();
+  const said: string[] = [];
+  let on = true;
+  const speaker = new Speaker(
+    (id) => queue.items.find((n) => n.blockId === id),
+    () => on,
+    async (text) => void said.push(text),
+    10,
+  );
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 40));
+  const tell = (from: Source, signal: Signal, request?: typeof cmd) => {
+    if (queue.update(from, signal, request)) speaker.announce(from.blockId);
+  };
+  tell(src, bell);
+  tell(src, permission);
+  await settle();
+  // The hook for the same request replaces the notice without a repeat.
+  tell(src, { ...permission, at: permission.at + 900 }, cmd);
+  await settle();
+  assert.deepEqual(said, ["Rebuild index in API needs permission."]);
+  tell({ ...src, blockId: "2" }, bell);
+  queue.items = [];
+  await settle();
+  on = false;
+  tell({ ...src, blockId: "3" }, bell);
+  await settle();
+  assert.equal(said.length, 1);
+});
+
+test("the Speak switch persists and the terminal header toggles it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tabjump-speak-"));
+  try {
+    const file = join(dir, "state", "speak");
+    assert.equal(speaking(file), false);
+    setSpeaking(true, file);
+    assert.equal(speaking(file), true);
+    setSpeaking(false, file);
+    setSpeaking(false, file);
+    assert.equal(speaking(file), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  for (const speak of [false, true]) {
+    const frame = render({ items: [], focused: false, speak }, 66, 12, 0);
+    const header = frame.text.split("\x1b[2;1H")[0].replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
+    const hit = frame.hits.find((h) => h.action.type === "speak")!;
+    assert.deepEqual(hit.action, { type: "speak", on: !speak });
+    assert.equal(header.slice(hit.x - 1, hit.end).trim(), speak ? "[x] Speak" : "[ ] Speak");
   }
 });

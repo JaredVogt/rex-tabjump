@@ -25,6 +25,7 @@ import {
   type AttentionConfig,
 } from "./attention-config.ts";
 import { stateDir } from "./attention-hook.ts";
+import { setSpeaking, speaking } from "./attention-speech.ts";
 
 const home = homedir();
 const label = "local.rex-tabjump.attention";
@@ -206,8 +207,16 @@ function main() {
     return;
   }
   if (process.platform !== "darwin") throw new Error("Attention requires macOS and Rex for Mac.");
+  if (cmd === "speak") {
+    const value = process.argv[3];
+    if (value !== "on" && value !== "off") throw new Error("Use speak on or speak off");
+    setSpeaking(value === "on");
+    console.log("Spoken alerts are", value);
+    return;
+  }
   if (cmd === "status") {
     console.log(running().match(/state = [^\n]+/)?.[0] ?? "Not loaded");
+    console.log("Spoken alerts:", speaking() ? "on" : "off");
     const hasConfig = existsSync(cfgFile);
     const cfg = loadAttentionConfig({ path: cfgFile, strict: hasConfig });
     console.log("Config:", hasConfig ? cfgFile : `${cfgFile} (not created; using defaults)`);
@@ -224,7 +233,7 @@ function main() {
   }
   if (cmd !== "install" && cmd !== "uninstall")
     throw new Error(
-      "Use init [--status-only] [--force], install [--status-only] [--[no-]codex] [--[no-]claude] [--[no-]antigravity], status or uninstall",
+      "Use init [--status-only] [--force], install [--status-only] [--[no-]codex] [--[no-]claude] [--[no-]antigravity], speak on|off, status or uninstall",
     );
   const node =
     ["/opt/homebrew/bin/node", "/usr/local/bin/node"].find(

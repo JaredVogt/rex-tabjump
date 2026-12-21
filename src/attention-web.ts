@@ -94,7 +94,7 @@ export function attachAttention(path: string, token: string, blockId: string, do
     },
     action(input: unknown) {
       if (!input || typeof input !== "object") return false;
-      const { type, id, height, allTabs, dpr, viewportW, viewportH } = input as Record<string, unknown>;
+      const { type, id, on, height, allTabs, dpr, viewportW, viewportH } = input as Record<string, unknown>;
       if (
         type === "layout" &&
         typeof height === "number" &&
@@ -109,6 +109,10 @@ export function attachAttention(path: string, token: string, blockId: string, do
         if (typeof viewportH === "number" && Number.isFinite(viewportH) && viewportH >= 0 && viewportH <= 20000)
           extra.viewportH = viewportH;
         write({ type, height, allTabs, ...extra });
+        return true;
+      }
+      if (type === "speak" && typeof on === "boolean") {
+        write({ type, on });
         return true;
       }
       if (type === "focus" || type === "return" || type === "hide" || type === "back") {

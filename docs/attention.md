@@ -101,6 +101,24 @@ Without RexWeb, or with `prefer_web = false`, the queue uses the terminal
 renderer. The regular picker and Attention share the width and position
 [settings](guide.md#options).
 
+## Spoken alerts
+
+Turn on **Speak** at the bottom of the web panel, or click it in the terminal
+panel's header, and this Mac reads each new alert aloud, such as "Rebuild index
+in API is done." It uses the system voice from **System Settings →
+Accessibility → Read & Speak** and is off by default. To set it with no alert
+on screen, run one of these from the TabJump folder.
+
+```sh
+node src/attention-setup.ts speak on
+node src/attention-setup.ts speak off
+```
+
+Anything that raises an alert is spoken, so the [alert types](#alert-types)
+settings apply to both. Only the tab, session and kind of alert are read out,
+never the program's message. An alert you visit or dismiss before its turn is
+skipped. Turning **Speak** off stops the voice immediately.
+
 ## How replies work
 
 Check the command and directory before choosing a reply. The first

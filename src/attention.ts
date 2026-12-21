@@ -12,8 +12,10 @@ export type Notice = Source &
     key: string;
     reply?: Request & { yes: string; no: string };
   };
-export type Action = { type: "jump" | "allow" | "deny" | "dismiss" | "return" | "hide" | "back"; id?: number };
-export type Display = { items: Notice[]; focused: boolean; message?: string };
+export type Action =
+  | { type: "jump" | "allow" | "deny" | "dismiss" | "return" | "hide" | "back"; id?: number }
+  | { type: "speak"; on: boolean; id?: undefined };
+export type Display = { items: Notice[]; focused: boolean; speak?: boolean; message?: string };
 
 // Labels, titles and OSC text can contain terminal control sequences.
 export function clean(text: unknown): string {
