@@ -331,6 +331,22 @@ function send(message?: string) {
 
 // Keep the fallback for this queue if RexWeb is installed but cannot start.
 let fallback = false;
+let fellBackAt = 0;
+function fallBack(reason: string) {
+  fallback = true;
+  fellBackAt = Date.now();
+  console.error(`${new Date().toISOString()} Attention: using the terminal panel: ${reason}`);
+}
+// One slow start shouldn't keep the terminal panel for the rest of the queue,
+// so a new alert tries RexWeb again. The pause stops a burst of alerts from
+// replacing the panel each time while RexWeb is down.
+export const retryWeb = (sinceFallback: number, p?: { focused: boolean; allTabs: boolean }) =>
+  sinceFallback >= 30000 && !p?.focused && !p?.allTabs;
+function alerted() {
+  if (!fallback || !retryWeb(Date.now() - fellBackAt, panel)) return;
+  fallback = false;
+  detach();
+}
 async function open(loc: Location) {
   const client = await localClient(loc);
   if (!client) return;
@@ -392,7 +408,7 @@ async function open(loc: Location) {
         if (panel?.token === token && !panel.connection) {
           if (!panel.placement.web) return clear();
           const failed = panel;
-          fallback = true;
+          fallBack("the panel's process never connected (waited 5s)");
           detach();
           // Close only the disposable panel the listener created.
           await rex(["block", "close", "-s", failed.sessionId, failed.id]).catch(() => {});
@@ -467,7 +483,7 @@ function returnKeyboard(p: Panel) {
 let savedScale: number | undefined;
 async function action(
   p: Panel,
-  a: Action | ({ type: "layout" } & LayoutReport) | { type: "fallback" | "picked" | "focus" },
+  a: Action | ({ type: "layout" } & LayoutReport) | { type: "fallback"; reason?: string } | { type: "picked" | "focus" },
 ) {
   if (p !== panel) return;
   if (a.type === "layout") {
@@ -505,7 +521,7 @@ async function action(
     return send();
   }
   if (a.type === "fallback") {
-    fallback = true;
+    fallBack(clean(a.reason) || "no reason given");
     detach();
     return refresh();
   }
@@ -612,6 +628,7 @@ async function changed(c: NonNullable<ReturnType<typeof eventChange>>) {
   if (!src || !loc || sameTab(src, loc)) return;
   if (inbox.update(src, c.signal)) {
     speaker.announce(src.blockId);
+    alerted();
     await refresh(loc);
   }
 }
@@ -658,6 +675,7 @@ async function acceptHook(socket: Socket, h: Hook & { options?: { label: string;
       }
     }),
   );
+  alerted();
   await refresh(loc);
   if (!panel) remove(item);
 }

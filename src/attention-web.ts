@@ -12,12 +12,20 @@ export function noticeAction(frame: Display | undefined, type: unknown, id: unkn
   return { type, id: item.id };
 }
 
-export function attachAttention(path: string, token: string, blockId: string, done: () => void) {
+// How long the page may take to connect before the listener is asked for the
+// terminal panel instead. A busy Mac can need the longer wait, which only
+// applies once RexWeb has accepted the pane: it is working, just slow.
+const WAITS = { silent: 5000, accepted: 12000 };
+
+export function attachAttention(path: string, token: string, blockId: string, done: () => void, waits = WAITS) {
   const socket = createConnection(path);
   let stream: ServerResponse | undefined;
   let frame: Display | undefined;
   let pendingView = "attention";
   let timer: NodeJS.Timeout;
+  let started = 0;
+  let accepted = false;
+  let opened = false;
   function write(value: object) {
     if (!socket.destroyed) socket.write(JSON.stringify(value) + "\n");
   }
@@ -29,11 +37,24 @@ export function attachAttention(path: string, token: string, blockId: string, do
   }
   function startTimer() {
     clearTimeout(timer);
-    timer = setTimeout(() => write({ type: "fallback" }), 5000);
+    started = Date.now();
+    wait(waits.silent);
+  }
+  function wait(limit: number) {
+    clearTimeout(timer);
+    timer = setTimeout(
+      () => {
+        const state = opened ? "page disconnected" : accepted ? "page never connected" : "RexWeb never accepted the pane";
+        write({ type: "fallback", reason: `${state} (waited ${limit / 1000}s)` });
+      },
+      Math.max(0, started + limit - Date.now()),
+    );
   }
   socket.once("connect", () => {
     write({ panel: token, blockId });
-    if (!stream) startTimer();
+    if (stream) return;
+    startTimer();
+    if (accepted) wait(waits.accepted);
   });
   socket.on("error", () => socket.destroy());
   socket.once("close", () => {
@@ -76,6 +97,7 @@ export function attachAttention(path: string, token: string, blockId: string, do
     listen(res: ServerResponse) {
       stream?.end();
       stream = res;
+      opened = true;
       res.writeHead(200, {
         "content-type": "text/event-stream",
         "cache-control": "no-store",
@@ -123,6 +145,10 @@ export function attachAttention(path: string, token: string, blockId: string, do
       if (!action || (pendingView === "all" && (type === "allow" || type === "deny"))) return false;
       write(action);
       return true;
+    },
+    registered() {
+      accepted = true;
+      if (started && !opened) wait(waits.accepted);
     },
     picked() {
       write({ type: "picked" });

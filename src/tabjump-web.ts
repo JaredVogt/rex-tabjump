@@ -414,6 +414,7 @@ async function registerPane() {
     : null;
   if (typeof registered?.id === "string") {
     mark("registered with RexWeb");
+    attention?.registered();
   } else {
     holder = spawn(PANE, [url], {
       stdio: "inherit",

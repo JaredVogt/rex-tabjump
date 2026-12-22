@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { clean, eventChange, Inbox, sameTab, type Source, type Signal } from "./attention.ts";
-import { attentionBounds, calibrateLayout, panelNode } from "./attention-watch.ts";
+import { attentionBounds, calibrateLayout, panelNode, retryWeb } from "./attention-watch.ts";
 import { movement, render } from "./attention-panel.ts";
 import {
   autoHandled,
@@ -806,6 +806,54 @@ test("panels open with a Node path that outlives an upgrade", () => {
   const cellar = "/opt/homebrew/Cellar/node/26.15.0/bin/node";
   assert.equal(panelNode("/opt/homebrew/bin/node", cellar), "/opt/homebrew/bin/node");
   assert.equal(panelNode("node", cellar), cellar);
+});
+
+test("the page gets longer to connect once RexWeb has accepted the pane", async () => {
+  const { attachAttention } = await import("./attention-web.ts");
+  const dir = mkdtempSync(join(tmpdir(), "attention-wait-"));
+  const path = join(dir, "s");
+  const run = (accept: boolean) =>
+    new Promise<{ ms: number; reason: string }>((resolve) => {
+      let began = 0;
+      const server = createServer((socket) => {
+        socket.on("data", (data) => {
+          for (const line of data.toString().trim().split("\n")) {
+            const message = JSON.parse(line);
+            if (message.panel) {
+              began = Date.now();
+              if (accept) web.registered();
+            } else if (message.type === "fallback") {
+              web.stop();
+              server.close();
+              resolve({ ms: Date.now() - began, reason: message.reason });
+            }
+          }
+        });
+      });
+      let web: ReturnType<typeof attachAttention>;
+      server.listen(path, () => {
+        web = attachAttention(path, "token", "block", () => {}, { silent: 100, accepted: 400 });
+      });
+    });
+  try {
+    const silent = await run(false);
+    assert.match(silent.reason, /never accepted/);
+    const slow = await run(true);
+    assert.match(slow.reason, /page never connected/);
+    assert.ok(slow.ms >= 300, `fell back after ${slow.ms}ms`);
+  } finally {
+    process.stdin.removeAllListeners("data").pause();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a new alert retries RexWeb, but not in a burst or under the user's hands", () => {
+  const idle = { focused: false, allTabs: false };
+  assert.equal(retryWeb(30000, idle), true);
+  assert.equal(retryWeb(30000), true);
+  assert.equal(retryWeb(2000, idle), false);
+  assert.equal(retryWeb(60000, { ...idle, focused: true }), false);
+  assert.equal(retryWeb(60000, { ...idle, allTabs: true }), false);
 });
 
 test("spoken alerts name the tab and never hand say a command", () => {

@@ -73,6 +73,12 @@ Look for `running` in the status output. To try a bell, run
 the same Mac before the five seconds pass. The first tab should appear in
 the queue. Press **Cmd+J** and its letter to return to it.
 
+With RexWeb installed, alerts open in a RexWeb panel. If its page can't
+connect in 5 seconds (12 once RexWeb has accepted the panel), the plain
+terminal panel opens instead. An alert that arrives 30 seconds or more
+after that tries RexWeb again. Each switch and its reason is recorded in
+`~/.local/state/rex-tabjump/attention/listener.log`.
+
 The listener watches new events only. It skips the entire tab you're
 viewing, including its other splits. With several Mac windows, it uses
 the most recently focused session and that session's active tab.
