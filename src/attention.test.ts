@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { clean, eventChange, Inbox, sameTab, type Source, type Signal } from "./attention.ts";
-import { attentionBounds, calibrateLayout } from "./attention-watch.ts";
+import { attentionBounds, calibrateLayout, panelNode } from "./attention-watch.ts";
 import { movement, render } from "./attention-panel.ts";
 import {
   autoHandled,
@@ -800,6 +800,12 @@ test("the installed Attention copy has every file its scripts load and no tests"
       assert.ok(files.includes(needed), `${file} needs ${needed}`);
     }
   }
+});
+
+test("panels open with a Node path that outlives an upgrade", () => {
+  const cellar = "/opt/homebrew/Cellar/node/26.15.0/bin/node";
+  assert.equal(panelNode("/opt/homebrew/bin/node", cellar), "/opt/homebrew/bin/node");
+  assert.equal(panelNode("node", cellar), cellar);
 });
 
 test("spoken alerts name the tab and never hand say a command", () => {

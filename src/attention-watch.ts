@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { createInterface } from "node:readline";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import {
   clean,
@@ -25,6 +25,12 @@ import { jumpToPane, readHistory, rex } from "./tabs.ts";
 
 const exec = promisify(execFile);
 const panelScript = join(import.meta.dirname, "attention-panel.ts");
+// The Node to open panels with. process.execPath has symlinks resolved, so
+// under Homebrew it names a versioned folder that the next upgrade deletes
+// while this listener is still running. The path launchd started us with
+// (/opt/homebrew/bin/node) always leads to the current version.
+export const panelNode = (started = process.argv0, resolved = process.execPath) =>
+  isAbsolute(started) ? started : resolved;
 const marker = join(stateDir, "panel");
 const scaleFile = join(dirname(stateDir), "display-scale");
 const rexBin = process.env.REX_BIN_DIR ? join(process.env.REX_BIN_DIR, "rex") : "rex";
@@ -341,13 +347,13 @@ async function open(loc: Location) {
         "TABJUMP_REXWEB=" + placement.cli,
         "TABJUMP_ART_DIR=" + (placement.art || ""),
         "TABJUMP_BACKGROUND=" + (placement.background || ""),
-        process.execPath,
+        panelNode(),
         join(import.meta.dirname, "tabjump-web.ts"),
         "--attention",
         socketPath,
         token,
       ]
-    : [process.execPath, panelScript, socketPath, token];
+    : [panelNode(), panelScript, socketPath, token];
   const made = await api<{ block_ids: string[]; layer_id: string }>(
     "api",
     "call",
